@@ -1,9 +1,13 @@
-# منصة تحكيم المسابقات القرآنية
+# تَنَافُسْ — Tanafos
 
-Judging platform for the Quran memorisation competitions of the **عمر بن الخطاب** local branch, دار شعبان الفهري.
+A platform for associations to organise and judge Quran memorisation competitions. It began as the judging tool of the **عمر بن الخطاب** local branch, دار شعبان الفهري, and now hosts any number of associations side by side.
+
+- **Associations (جمعيات).** An organiser signs up, creates one or more associations, and works inside one at a time. Competitions and the judge panel belong to an association; a user only ever reaches the associations they are a member of (`apps/api/src/access/access.service.ts` enforces this on every endpoint).
+- **Identity per association.** Logo, two colours, two typefaces and corner radius are stored on the association (`Organization.theme`). The web app derives its whole palette from them at runtime (`apps/web/src/lib/theme.ts`), in the back-office and in the interface of the judges invited to its competitions.
+- **Judges on the web or in the app.** A judge's card opens the judging interface in any browser (QR link or typed code) as well as in the mobile app.
 
 - **`apps/api`** — NestJS + PostgreSQL (Prisma). The single source of truth for scoring.
-- **`apps/web`** — React admin dashboard (competitions, candidates, judges, QR issuance, settings, results).
+- **`apps/web`** — React web app: the organiser's back-office (associations, competitions, candidates, judges, QR issuance, settings, results) and the judge's interface (`src/judge/`).
 - **`apps/mobile`** — Expo app for judges (QR login, candidate list, mushaf, scoring panel).
 - **`packages/shared`** — the scoring engine, the scope parser, and the Arabic normaliser. Imported by all three, so the judge's phone and the server compute a score with the same code. It builds twice: CommonJS (`dist/cjs`, for Nest and Metro) and ESM (`dist/esm`, for Vite). Vite reads the ESM build directly, so a rebuilt `dist/` is never shadowed by a stale pre-bundled CJS chunk.
 
@@ -123,7 +127,9 @@ pnpm web:dev               # http://localhost:5173
 pnpm mobile:dev            # Expo
 ```
 
-Seeded administrator: `admin@omar-quran.tn` / `Admin@2026` (change `SEED_ADMIN_*` in `.env`).
+Seeded administrator: `admin@omar-quran.tn` / `Admin@2026` (change `SEED_ADMIN_*` in `.env`). The seed attaches everything to a default association the administrator owns.
+
+To run only the web app against a deployed API (no local API or database), and for the single-image Coolify deployment, see [DEPLOY.md](DEPLOY.md).
 
 > **Ports.** Postgres is published on **5433** and the API listens on **3001**, because 5432 and 3000 are frequently already taken on a developer machine. Change them in `docker-compose.yml` and `apps/api/.env` if you prefer.
 

@@ -24,13 +24,24 @@
   }
 
   body {
-    @apply bg-background font-arabic-body text-on-background antialiased;
+    @apply bg-background font-body-md text-on-background antialiased;
+    font-feature-settings: "kern", "liga";
   }
 
   h1,
   h2,
   h3 {
     @apply font-headline-lg;
+  }
+
+  ::selection {
+    background: rgb(var(--c-accent) / 0.28);
+  }
+
+  /* One visible focus treatment everywhere, keyboard only. */
+  :focus-visible {
+    outline: 2px solid rgb(var(--c-primary));
+    outline-offset: 2px;
   }
 
   /* Material Symbols default sizing. */
@@ -44,6 +55,15 @@
     vertical-align: middle;
     user-select: none;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }
 
 @layer components {
@@ -51,7 +71,7 @@
   .dotted-bg {
     background-image: radial-gradient(
       circle at 2px 2px,
-      rgba(0, 107, 51, 0.05) 1px,
+      rgb(var(--c-primary) / 0.055) 1px,
       transparent 0
     );
     background-size: 24px 24px;
@@ -60,6 +80,11 @@
   /* Active table row gets a 2px primary right-border (RTL leading edge). */
   .row-active {
     @apply border-e-2 border-e-primary bg-primary-container/5;
+  }
+
+  /* Scores, codes and counters line up digit under digit. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
   }
 }
 

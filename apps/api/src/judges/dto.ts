@@ -1,8 +1,19 @@
 import { Gender } from "@prisma/client";
 import { Type } from "class-transformer";
-import { IsEnum, IsInt, IsOptional, IsString, Max, Min, MinLength } from "class-validator";
+import {
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUrl,
+  Max,
+  Min,
+  MinLength,
+} from "class-validator";
 
 export class CreateJudgeDto {
+  /** The association whose panel the judge joins. */
+  @IsString() organizationId!: string;
   @IsString() @MinLength(2) fullName!: string;
   @IsEnum(Gender) gender!: Gender;
   @IsOptional() @IsString() residence?: string;
@@ -24,4 +35,13 @@ export class IssueAccessDto {
   @Min(1)
   @Max(72, { message: "أقصى مدة للجلسة المؤقتة 72 ساعة" })
   hours!: number;
+
+  /**
+   * Where the web app is served from (the dashboard sends its own origin). The
+   * QR then encodes a link that opens the judge's web interface directly;
+   * without it the QR carries the bare token for the mobile app's scanner.
+   */
+  @IsOptional()
+  @IsUrl({ require_tld: false, require_protocol: true, protocols: ["http", "https"] })
+  webOrigin?: string;
 }

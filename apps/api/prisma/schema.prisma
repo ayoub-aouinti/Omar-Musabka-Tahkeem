@@ -31,15 +31,61 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  judge Judge?
+  judge       Judge?
+  memberships OrganizationMember[]
 
   @@map("users")
+}
+
+// ─────────────────────────── Organizations ───────────────────────────
+
+/// An association (جمعية) running competitions on the platform. Everything an
+/// organiser manages — competitions, the judge panel — hangs off one of these,
+/// and a user only ever sees the organizations they are a member of.
+model Organization {
+  id          String  @id @default(cuid())
+  name        String
+  description String?
+  location    String?
+  /// The logo as a small `data:image/...;base64,` URL (downscaled client-side).
+  logo        String?
+  /// Visual identity: `{ primary, accent, headingFont, bodyFont, radius }`.
+  theme       Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members      OrganizationMember[]
+  competitions Competition[]
+  judges       Judge[]
+
+  @@map("organizations")
+}
+
+enum OrganizationRole {
+  OWNER
+  ADMIN
+}
+
+model OrganizationMember {
+  organizationId String
+  userId         String
+  role           OrganizationRole @default(ADMIN)
+  createdAt      DateTime         @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, userId])
+  @@index([userId])
+  @@map("organization_members")
 }
 
 /// A member of the judging panel (قائمة المحكّمين). A Judge exists independently
 /// of a User: most judges never get a permanent login, only temporary QR access.
 model Judge {
-  id         String  @id @default(cuid())
+  id             String  @id @default(cuid())
+  organizationId String
   externalNo Int?
   fullName   String
   gender     Gender
@@ -50,6 +96,7 @@ model Judge {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
   accessSessions  JudgeAccess[]
   judgingSessions JudgingSession[]
@@ -57,6 +104,7 @@ model Judge {
   candidates      CandidateJudge[]
 
   @@index([fullName])
+  @@index([organizationId])
   @@map("judges")
 }
 
@@ -127,7 +175,8 @@ enum CompetitionStatus {
 }
 
 model Competition {
-  id        String            @id @default(cuid())
+  id             String            @id @default(cuid())
+  organizationId String
   name      String
   location  String?
   startDate DateTime?
@@ -145,6 +194,7 @@ model Competition {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   criteria        Criterion[]
   penaltyRules    PenaltyRule[]
   categories      Category[]
@@ -153,6 +203,7 @@ model Competition {
   judgingSessions JudgingSession[]
   accessSessions  JudgeAccess[]
 
+  @@index([organizationId])
   @@map("competitions")
 }
 

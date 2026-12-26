@@ -147,7 +147,7 @@ def main() -> None:
         )
 
     print("\njudge credential")
-    judges = call("/judges", token=token)
+    judges = call("/judges?organizationId=" + call("/competitions", token=token)[0]["organizationId"], token=token)
     judge = judges[0]
     access = call(
         f"/judges/{judge['id']}/access", "POST", {"competitionId": cid, "hours": 4}, token
@@ -343,7 +343,7 @@ def main() -> None:
 
     print("\njudge ↔ candidate assignment")
     fresh = call(f"/candidates?competitionId={cid}&take=1&skip=20", token=token)["items"][0]
-    all_judges = call("/judges", token=token)
+    all_judges = call("/judges?organizationId=" + call("/competitions", token=token)[0]["organizationId"], token=token)
     mine, other = all_judges[0], all_judges[1]
 
     # Before assignment, a category-seated judge can open the candidate.

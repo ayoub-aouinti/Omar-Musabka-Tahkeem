@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  ConflictException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -16,6 +17,19 @@ import { PrismaService } from "../prisma/prisma.service";
 /** A judge fat-fingering a code gets a handful of tries; a script does not. */
 const MAX_CODE_ATTEMPTS = 6;
 const CODE_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+
+/** Sign-up is open, so cap how many accounts one client can mint. */
+const MAX_REGISTRATIONS = 5;
+const REGISTRATION_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * A QR may carry the bare token (older cards) or a link to the web app with
+ * the token as its last segment or fragment. The token is base64url, so it
+ * contains neither `/` nor `#` and is always whatever follows the last one.
+ */
+export function extractQrToken(scanned: string): string {
+  return scanned.trim().split(/[/#]/).pop() ?? "";
+}
 
 export interface AuthResult {
   accessToken: string;
@@ -43,8 +57,10 @@ export class AuthService {
   ) {}
 
   async loginWithPassword(email: string, password: string): Promise<AuthResult> {
-    const user = await this.prisma.user.findUnique({
-      where: { email },
+    // Emails are stored as typed by whoever created the account; match them
+    // without regard to case so «Admin@…» and «admin@…» are the same login.
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: email.trim(), mode: "insensitive" } },
       include: { judge: true },
     });
 
@@ -76,6 +92,58 @@ export class AuthService {
   }
 
   /**
+   * Open sign-up for organisers. The account starts with no organization; the
+   * user creates (or is added to) one from the dashboard.
+   */
+  async register(
+    input: { name: string; email: string; password: string },
+    clientKey: string,
+  ): Promise<AuthResult> {
+    const now = Date.now();
+    const entry = this.registrations.get(clientKey);
+    const live = entry && now - entry.firstAt <= REGISTRATION_WINDOW_MS;
+    if (live && entry.count >= MAX_REGISTRATIONS) {
+      throw new HttpException(
+        "محاولات كثيرة. أعد المحاولة لاحقًا",
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    this.registrations.set(
+      clientKey,
+      live ? { ...entry, count: entry.count + 1 } : { count: 1, firstAt: now },
+    );
+
+    const email = input.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+    });
+    if (existing) {
+      throw new ConflictException("يوجد حساب بهذا البريد الإلكتروني");
+    }
+
+    const user = await this.prisma.user.create({
+      data: {
+        email,
+        name: input.name.trim(),
+        role: UserRole.ADMIN,
+        passwordHash: await bcrypt.hash(input.password, 10),
+        lastLoginAt: new Date(),
+      },
+    });
+
+    const payload: JwtPayload = { sub: user.id, role: user.role, name: user.name };
+    return {
+      accessToken: await this.sign(payload, "JWT_ADMIN_TTL"),
+      user: { id: user.id, name: user.name, role: user.role },
+    };
+  }
+
+  private readonly registrations = new Map<
+    string,
+    { count: number; firstAt: number }
+  >();
+
+  /**
    * Exchange a scanned QR token for a judge access token.
    *
    * The credential stays valid for repeated logins until it expires or is
@@ -84,7 +152,7 @@ export class AuthService {
    * the most recent use, for display only; it does not gate future logins.
    */
   loginWithQr(token: string): Promise<AuthResult> {
-    return this.redeem({ tokenHash: hashToken(token) });
+    return this.redeem({ tokenHash: hashToken(extractQrToken(token)) });
   }
 
   /**

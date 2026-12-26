@@ -54,6 +54,8 @@ export class PenaltyRuleDto {
 }
 
 export class CreateCompetitionDto {
+  /** The association the competition is run by. */
+  @IsString() organizationId!: string;
   @IsString() @MinLength(3) name!: string;
   @IsOptional() @IsString() location?: string;
   @IsOptional() @IsString() startDate?: string;

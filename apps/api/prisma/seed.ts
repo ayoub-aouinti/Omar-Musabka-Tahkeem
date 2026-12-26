@@ -33,6 +33,39 @@ import { TAJWEED_CRITERIA } from "../src/competitions/tajweed-criteria";
 
 const prisma = new PrismaClient();
 
+/** The association the seeded data belongs to; created on first run. */
+const DEFAULT_ORGANIZATION_ID = "org_omar_ibn_alkhattab";
+
+async function ensureOrganization(): Promise<string> {
+  const organization = await prisma.organization.upsert({
+    where: { id: DEFAULT_ORGANIZATION_ID },
+    update: {},
+    create: {
+      id: DEFAULT_ORGANIZATION_ID,
+      name: "جمعية عمر بن الخطاب",
+      location: "دار شعبان الفهري",
+      theme: {
+        primary: "#006b33",
+        accent: "#b8892b",
+        headingFont: "amiri",
+        bodyFont: "amiri",
+        radius: "soft",
+      },
+    },
+  });
+  // Every platform admin present at seed time can manage it.
+  const admins = await prisma.user.findMany({ where: { role: "ADMIN" } });
+  await prisma.organizationMember.createMany({
+    data: admins.map((admin) => ({
+      organizationId: organization.id,
+      userId: admin.id,
+      role: "OWNER" as const,
+    })),
+    skipDuplicates: true,
+  });
+  return organization.id;
+}
+
 const DATA_DIR = join(__dirname, "data");
 const QURAN_JSON = join(DATA_DIR, "quran-qaloun-v2-1.json");
 const WORKBOOK = join(DATA_DIR, "musabaqa-2026.xlsx");
@@ -149,7 +182,7 @@ async function seedAdmin() {
 
 // ─────────────────────────── judges ───────────────────────────
 
-async function seedJudges(workbook: XLSX.WorkBook) {
+async function seedJudges(workbook: XLSX.WorkBook, organizationId: string) {
   const [, ...rows] = readSheet(workbook, SHEET_JUDGES);
 
   let count = 0;
@@ -158,7 +191,9 @@ async function seedJudges(workbook: XLSX.WorkBook) {
     if (!text(fullName)) continue;
 
     const name = text(fullName);
-    const existing = await prisma.judge.findFirst({ where: { fullName: name } });
+    const existing = await prisma.judge.findFirst({
+      where: { fullName: name, organizationId },
+    });
 
     const data = {
       fullName: name,
@@ -170,7 +205,7 @@ async function seedJudges(workbook: XLSX.WorkBook) {
     if (existing) {
       await prisma.judge.update({ where: { id: existing.id }, data });
     } else {
-      await prisma.judge.create({ data });
+      await prisma.judge.create({ data: { ...data, organizationId } });
     }
     count++;
   }
@@ -180,12 +215,17 @@ async function seedJudges(workbook: XLSX.WorkBook) {
 
 // ─────────────────────────── competition ───────────────────────────
 
-async function seedCompetition(workbook: XLSX.WorkBook, verses: VerseRow[]) {
+async function seedCompetition(
+  workbook: XLSX.WorkBook,
+  verses: VerseRow[],
+  organizationId: string,
+) {
   // Rebuild from scratch so a corrected workbook re-seeds cleanly.
   await prisma.competition.deleteMany({ where: { name: COMPETITION_NAME } });
 
   const competition = await prisma.competition.create({
     data: {
+      organizationId,
       name: COMPETITION_NAME,
       location: "دار شعبان الفهري",
       status: "ACTIVE",
@@ -340,7 +380,7 @@ async function seedCompetition(workbook: XLSX.WorkBook, verses: VerseRow[]) {
   // A broad default the admin narrows from the dashboard. Assignment is by
   // category, and categories are not gendered, so the branch's separation of
   // male and female panels is enforced when seats are edited, not here.
-  const judges = await prisma.judge.findMany();
+  const judges = await prisma.judge.findMany({ where: { organizationId } });
   const categories = await prisma.category.findMany({
     where: { competitionId: competition.id },
   });
@@ -363,8 +403,9 @@ async function main() {
 
   const verses = await seedQuran();
   await seedAdmin();
-  await seedJudges(workbook);
-  await seedCompetition(workbook, verses);
+  const organizationId = await ensureOrganization();
+  await seedJudges(workbook, organizationId);
+  await seedCompetition(workbook, verses, organizationId);
 
   console.log("\nDone.\n");
 }

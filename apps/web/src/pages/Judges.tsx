@@ -11,6 +11,7 @@ import {
   useRevokeAccess,
 } from "../hooks";
 import { useSelectedCompetition } from "../lib/competitionContext";
+import { useOrg } from "../lib/orgContext";
 import { useDebounce } from "../lib/useDebounce";
 import { apiErrorMessage } from "../lib/api";
 import { GENDER_LABELS } from "../lib/labels";
@@ -63,6 +64,7 @@ function PrintSheet({
   displayCode: string;
   expiresAt: string;
 }) {
+  const { current } = useOrg();
   return createPortal(
     <div className="print-only">
       <div
@@ -73,13 +75,15 @@ function PrintSheet({
           color: "#1b1c1c",
         }}
       >
-        <img
-          src="/logo-omar.png"
-          alt=""
-          style={{ width: "22mm", height: "22mm", borderRadius: "50%" }}
-        />
+        {current?.logo ? (
+          <img
+            src={current.logo}
+            alt=""
+            style={{ width: "22mm", height: "22mm", objectFit: "contain" }}
+          />
+        ) : null}
         <p style={{ fontSize: "12pt", margin: "2mm 0 0" }}>
-          جمعية عمر بن الخطاب — دار شعبان الفهري
+          {[current?.name, current?.location].filter(Boolean).join(" — ")}
         </p>
         <p style={{ fontSize: "10pt", margin: "1mm 0 6mm", color: "#5f5e5e" }}>
           بطاقة دخول المحكّم إلى منصّة التحكيم
@@ -105,7 +109,7 @@ function PrintSheet({
             fontSize: "26pt",
             fontWeight: 700,
             letterSpacing: "0.15em",
-            color: "#006b33",
+            color: current?.theme?.primary ?? "#24389c",
             margin: 0,
             fontFamily: "'Work Sans', monospace",
           }}
@@ -333,6 +337,12 @@ function AccessModal({
             <p className="font-body-md text-xs text-on-surface-variant">
               يُدخله المحكّم يدويًا إذا تعذّر مسح الرمز
             </p>
+            {result.joinUrl ? (
+              <p className="text-center font-body-md text-xs leading-6 text-on-surface-variant">
+                مسح الرمز بكاميرا الهاتف يفتح واجهة التحكيم في المتصفّح مباشرة،
+                دون تثبيت أي تطبيق.
+              </p>
+            ) : null}
 
             <div className="mt-2 w-full border-t border-outline-variant pt-2 text-center">
               <p className="font-body-md text-xs text-on-surface-variant">

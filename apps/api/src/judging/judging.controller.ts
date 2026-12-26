@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { UserRole } from "@prisma/client";
+import { AccessService } from "../access/access.service";
 import type { AuthUser } from "../common/auth.types";
 import { CurrentUser, Roles } from "../common/decorators";
 import { SubmitScoresDto } from "./dto";
@@ -18,7 +19,27 @@ import { JudgingService } from "./judging.service";
 @ApiTags("judging")
 @Controller("judging")
 export class JudgingController {
-  constructor(private readonly judging: JudgingService) {}
+  constructor(
+    private readonly judging: JudgingService,
+    private readonly access: AccessService,
+  ) {}
+
+  @Get("context")
+  @ApiOperation({
+    summary: "سياق المحكّم: المسابقة والجمعية وهويتها البصرية",
+  })
+  async context(
+    @CurrentUser() user: AuthUser,
+    @Query("competitionId") competitionIdQuery?: string,
+  ) {
+    const judgeId = requireJudge(user);
+    const competitionId = await this.judging.resolveCompetitionId(
+      judgeId,
+      user.competitionId ?? competitionIdQuery,
+    );
+    await this.access.assertCompetition(user, competitionId);
+    return this.judging.context(judgeId, competitionId);
+  }
 
   @Get("my-candidates")
   @ApiOperation({ summary: "المتسابقون المسندون إلى المحكّم الحالي" })
@@ -33,13 +54,19 @@ export class JudgingController {
       judgeId,
       user.competitionId ?? competitionIdQuery,
     );
+    await this.access.assertCompetition(user, competitionId);
     return this.judging.myCandidates(judgeId, competitionId);
   }
 
   @Post("sessions/:candidateId/open")
   @ApiOperation({ summary: "فتح جلسة تحكيم (تولّد الأسئلة عند الاقتضاء)" })
-  open(@CurrentUser() user: AuthUser, @Param("candidateId") candidateId: string) {
-    return this.judging.openSession(requireJudge(user), candidateId);
+  async open(
+    @CurrentUser() user: AuthUser,
+    @Param("candidateId") candidateId: string,
+  ) {
+    const judgeId = requireJudge(user);
+    await this.access.assertCandidate(user, candidateId);
+    return this.judging.openSession(judgeId, candidateId);
   }
 
   @Post("submit")
@@ -50,28 +77,36 @@ export class JudgingController {
 
   @Post("preview")
   @ApiOperation({ summary: "حساب الدرجة دون حفظ" })
-  preview(
+  async preview(
+    @CurrentUser() user: AuthUser,
     @Query("competitionId") competitionId: string,
     @Query("questionCount", ParseIntPipe) questionCount: number,
     @Body() dto: SubmitScoresDto,
   ) {
+    await this.access.assertCompetition(user, competitionId);
     return this.judging.preview(competitionId, questionCount, dto);
   }
 
   @Roles(UserRole.ADMIN)
   @Get("results")
   @ApiOperation({ summary: "الترتيب حسب معدّل درجات المحكّمين" })
-  results(
+  async results(
+    @CurrentUser() user: AuthUser,
     @Query("competitionId") competitionId: string,
     @Query("categoryId") categoryId?: string,
   ) {
+    await this.access.assertCompetition(user, competitionId);
     return this.judging.results(competitionId, categoryId);
   }
 
   @Roles(UserRole.ADMIN)
   @Get("results/:candidateId")
   @ApiOperation({ summary: "بطاقة نتيجة متسابق: أسئلته ومعاييره وملاحظات محكّميه" })
-  candidateReport(@Param("candidateId") candidateId: string) {
+  async candidateReport(
+    @CurrentUser() user: AuthUser,
+    @Param("candidateId") candidateId: string,
+  ) {
+    await this.access.assertCandidate(user, candidateId);
     return this.judging.candidateReport(candidateId);
   }
 }

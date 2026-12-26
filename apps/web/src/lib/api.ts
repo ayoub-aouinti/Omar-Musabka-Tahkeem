@@ -1,8 +1,12 @@
 import axios, { AxiosError } from "axios";
 import type { ApiErrorBody } from "../types";
 
-export const API_URL =
-  import.meta.env.VITE_API_URL ?? "http://localhost:3001/api";
+/**
+ * Same-origin by default: in production the API serves this app, and in
+ * development Vite proxies `/api` to wherever `API_PROXY_TARGET` points (see
+ * vite.config.ts). Set `VITE_API_URL` only to call an API on another origin.
+ */
+export const API_URL = import.meta.env.VITE_API_URL ?? "/api";
 
 const TOKEN_KEY = "tahkeem.token";
 
@@ -30,13 +34,17 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+/** Pages a signed-out visitor is allowed to be on. */
+const PUBLIC_PATHS = ["/login", "/register", "/j"];
+
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ApiErrorBody>) => {
     if (error.response?.status === 401) {
       clearToken();
-      // Avoid a redirect loop when the login request itself 401s.
-      if (!window.location.pathname.startsWith("/login")) {
+      // Avoid a redirect loop when a sign-in request itself 401s.
+      const path = window.location.pathname;
+      if (!PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) {
         window.location.assign("/login");
       }
     }

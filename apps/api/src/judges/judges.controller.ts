@@ -10,7 +10,9 @@ import {
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { UserRole } from "@prisma/client";
-import { Roles } from "../common/decorators";
+import { AccessService } from "../access/access.service";
+import type { AuthUser } from "../common/auth.types";
+import { CurrentUser, Roles } from "../common/decorators";
 import { CreateJudgeDto, IssueAccessDto, UpdateJudgeDto } from "./dto";
 import { JudgesService } from "./judges.service";
 
@@ -18,36 +20,60 @@ import { JudgesService } from "./judges.service";
 @Roles(UserRole.ADMIN)
 @Controller("judges")
 export class JudgesController {
-  constructor(private readonly judges: JudgesService) {}
+  constructor(
+    private readonly judges: JudgesService,
+    private readonly access: AccessService,
+  ) {}
 
   @Get()
-  list(@Query("search") search?: string) {
-    return this.judges.list(search);
+  @ApiOperation({ summary: "قائمة محكّمي جمعية" })
+  async list(
+    @CurrentUser() user: AuthUser,
+    @Query("organizationId") organizationId: string,
+    @Query("search") search?: string,
+  ) {
+    await this.access.assertOrganization(user, organizationId);
+    return this.judges.list(organizationId, search);
   }
 
   @Get("access")
   @ApiOperation({ summary: "الجلسات المؤقتة لمسابقة" })
-  listAccess(@Query("competitionId") competitionId: string) {
+  async listAccess(
+    @CurrentUser() user: AuthUser,
+    @Query("competitionId") competitionId: string,
+  ) {
+    await this.access.assertCompetition(user, competitionId);
     return this.judges.listAccess(competitionId);
   }
 
   @Get("stats")
-  stats(@Query("competitionId") competitionId: string) {
-    return this.judges.stats(competitionId);
+  async stats(
+    @CurrentUser() user: AuthUser,
+    @Query("competitionId") competitionId: string,
+  ) {
+    const competition = await this.access.assertCompetition(user, competitionId);
+    return this.judges.stats(competition.id, competition.organizationId);
   }
 
   @Get(":id")
-  get(@Param("id") id: string) {
+  async get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    await this.access.assertJudge(user, id);
     return this.judges.get(id);
   }
 
   @Post()
-  create(@Body() dto: CreateJudgeDto) {
+  async create(@CurrentUser() user: AuthUser, @Body() dto: CreateJudgeDto) {
+    await this.access.assertOrganization(user, dto.organizationId);
     return this.judges.create(dto);
   }
 
   @Patch(":id")
-  update(@Param("id") id: string, @Body() dto: UpdateJudgeDto) {
+  async update(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: UpdateJudgeDto,
+  ) {
+    await this.access.assertJudge(user, id);
     return this.judges.update(id, dto);
   }
 
@@ -55,18 +81,34 @@ export class JudgesController {
   @ApiOperation({
     summary: "توليد حساب مؤقت + رمز QR (يُلغي رموز المحكّم السابقة)",
   })
-  issueAccess(@Param("id") id: string, @Body() dto: IssueAccessDto) {
-    return this.judges.issueAccess(id, dto.competitionId, dto.hours);
+  async issueAccess(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body() dto: IssueAccessDto,
+  ) {
+    const judge = await this.access.assertJudge(user, id);
+    const competition = await this.access.assertCompetition(
+      user,
+      dto.competitionId,
+    );
+    // A card only ever opens a competition of the judge's own organization.
+    await this.access.assertJudgesBelong(competition.organizationId, [judge.id]);
+    return this.judges.issueAccess(id, dto.competitionId, dto.hours, dto.webOrigin);
   }
 
   @Delete("access/:accessId")
   @ApiOperation({ summary: "إلغاء رمز QR" })
-  revokeAccess(@Param("accessId") accessId: string) {
+  async revokeAccess(
+    @CurrentUser() user: AuthUser,
+    @Param("accessId") accessId: string,
+  ) {
+    await this.access.assertJudgeAccess(user, accessId);
     return this.judges.revokeAccess(accessId);
   }
 
   @Delete(":id")
-  remove(@Param("id") id: string) {
+  async remove(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    await this.access.assertJudge(user, id);
     return this.judges.remove(id);
   }
 }

@@ -30,6 +30,39 @@ import * as XLSX from "xlsx";
 
 const prisma = new PrismaClient();
 
+/** The association the seeded data belongs to; created on first run. */
+const DEFAULT_ORGANIZATION_ID = "org_omar_ibn_alkhattab";
+
+async function ensureOrganization(): Promise<string> {
+  const organization = await prisma.organization.upsert({
+    where: { id: DEFAULT_ORGANIZATION_ID },
+    update: {},
+    create: {
+      id: DEFAULT_ORGANIZATION_ID,
+      name: "جمعية عمر بن الخطاب",
+      location: "دار شعبان الفهري",
+      theme: {
+        primary: "#006b33",
+        accent: "#b8892b",
+        headingFont: "amiri",
+        bodyFont: "amiri",
+        radius: "soft",
+      },
+    },
+  });
+  // Every platform admin present at seed time can manage it.
+  const admins = await prisma.user.findMany({ where: { role: "ADMIN" } });
+  await prisma.organizationMember.createMany({
+    data: admins.map((admin) => ({
+      organizationId: organization.id,
+      userId: admin.id,
+      role: "OWNER" as const,
+    })),
+    skipDuplicates: true,
+  });
+  return organization.id;
+}
+
 const DATA_DIR = join(__dirname, "data");
 const WORKBOOK = join(DATA_DIR, "musabaqa-2026-round2.xlsx");
 
@@ -396,6 +429,8 @@ async function main() {
 
   const workbook = XLSX.readFile(WORKBOOK, { cellDates: true });
 
+  const organizationId = await ensureOrganization();
+
   // ── judges, from both committee sheets ──
   const morningCommittees = readCommittees(workbook, SHEET_COMMITTEES_MORNING);
   const eveningCommittees = readCommittees(workbook, SHEET_COMMITTEES_EVENING);
@@ -409,10 +444,14 @@ async function main() {
     const guess = guessGender(name);
     if (!guess.confident) flaggedJudgeGenders.push({ name, guessed: guess.gender });
 
-    const existing = await prisma.judge.findFirst({ where: { fullName: name } });
+    const existing = await prisma.judge.findFirst({
+      where: { fullName: name, organizationId },
+    });
     const judge = existing
       ? await prisma.judge.update({ where: { id: existing.id }, data: { gender: guess.gender } })
-      : await prisma.judge.create({ data: { fullName: name, gender: guess.gender } });
+      : await prisma.judge.create({
+          data: { fullName: name, gender: guess.gender, organizationId },
+        });
     judgeIdByName.set(name, judge.id);
   }
   console.log(`  ✔ Judges: ${judgeNames.length}`);
@@ -422,6 +461,7 @@ async function main() {
 
   const competition = await prisma.competition.create({
     data: {
+      organizationId,
       name: COMPETITION_NAME,
       location: "دار شعبان الفهري",
       status: "DRAFT",

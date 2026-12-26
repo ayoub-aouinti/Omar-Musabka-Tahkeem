@@ -1,5 +1,7 @@
-# Production image for the NestJS API (@tahkeem/api), built from the pnpm
-# monorepo as a lean multi-stage build.
+# Production image for Tanafos: the NestJS API (@tahkeem/api) AND the built web
+# app (@tahkeem/web), which the API serves from the same port — one service,
+# one domain: `/` is the web app, `/api` the API. Built from the pnpm monorepo
+# as a lean multi-stage build.
 #
 # Stage 1 (builder) installs everything and compiles. Stage 2 (runner) is a
 # fresh slim image that installs ONLY the api + shared subtree (skipping the
@@ -22,6 +24,9 @@ RUN pnpm install --frozen-lockfile
 RUN pnpm shared:build
 RUN pnpm --filter @tahkeem/api prisma:generate
 RUN pnpm --filter @tahkeem/api build
+# The web app calls the API at the same-origin path /api (its default), so no
+# build-time URL is needed and the image works under any domain.
+RUN pnpm --filter @tahkeem/web build
 
 # ───────────────────────── runner ─────────────────────────
 FROM node:20-slim AS runner
@@ -48,6 +53,8 @@ RUN pnpm install --frozen-lockfile --filter "@tahkeem/api..."
 # Built outputs + the files needed at runtime.
 COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
+# The static web app; main.ts serves it when this folder exists.
+COPY --from=builder /app/apps/web/dist ./apps/web/dist
 # prisma/ carries schema, migrations, and data/ (Quran JSON + workbooks the seed
 # scripts read). tsconfig.seed.json is needed by the ts-node seed command.
 COPY apps/api/prisma ./apps/api/prisma

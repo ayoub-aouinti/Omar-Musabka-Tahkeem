@@ -5,6 +5,7 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { api } from "./lib/api";
+import { organizationsKey, useOrg } from "./lib/orgContext";
 import type {
   AccessGrant,
   AccessSessionWithJudge,
@@ -26,6 +27,8 @@ import type {
   JudgeCreate,
   JudgeStats,
   JudgeUpdate,
+  Organization,
+  OrganizationInput,
   QuestionBankResult,
   QuestionCreate,
   QuestionPassage,
@@ -73,11 +76,16 @@ export const qk = {
 /*                                Competitions                                */
 /* -------------------------------------------------------------------------- */
 
+/** The current organization's competitions. */
 export function useCompetitions() {
+  const { currentId } = useOrg();
   return useQuery({
-    queryKey: qk.competitions,
+    queryKey: [...qk.competitions, "org", currentId ?? ""],
+    enabled: Boolean(currentId),
     queryFn: async () => {
-      const res = await api.get<CompetitionSummary[]>("/competitions");
+      const res = await api.get<CompetitionSummary[]>("/competitions", {
+        params: { organizationId: currentId },
+      });
       return res.data;
     },
   });
@@ -96,13 +104,18 @@ export function useCompetition(id: string | undefined) {
 
 export function useCreateCompetition() {
   const qc = useQueryClient();
+  const { currentId } = useOrg();
   return useMutation({
     mutationFn: async (payload: CompetitionCreate) => {
-      const res = await api.post<CompetitionSummary>("/competitions", payload);
+      const res = await api.post<CompetitionSummary>("/competitions", {
+        ...payload,
+        organizationId: currentId,
+      });
       return res.data;
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.competitions });
+      void qc.invalidateQueries({ queryKey: organizationsKey });
     },
   });
 }
@@ -578,12 +591,15 @@ export function useSetCategoryJudges(
 /*                                   Judges                                    */
 /* -------------------------------------------------------------------------- */
 
+/** The current organization's judge panel. */
 export function useJudges(search: string) {
+  const { currentId } = useOrg();
   return useQuery({
-    queryKey: qk.judges(search),
+    queryKey: [...qk.judges(search), "org", currentId ?? ""],
+    enabled: Boolean(currentId),
     queryFn: async () => {
       const res = await api.get<Judge[]>("/judges", {
-        params: search ? { search } : undefined,
+        params: { organizationId: currentId, ...(search ? { search } : {}) },
       });
       return res.data;
     },
@@ -618,13 +634,18 @@ export function useJudgeAccess(competitionId: string | undefined) {
 
 export function useCreateJudge() {
   const qc = useQueryClient();
+  const { currentId } = useOrg();
   return useMutation({
     mutationFn: async (payload: JudgeCreate) => {
-      const res = await api.post<Judge>("/judges", payload);
+      const res = await api.post<Judge>("/judges", {
+        ...payload,
+        organizationId: currentId,
+      });
       return res.data;
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["judges"] });
+      void qc.invalidateQueries({ queryKey: organizationsKey });
     },
   });
 }
@@ -669,6 +690,9 @@ export function useGrantAccess() {
       const res = await api.post<AccessGrant>(`/judges/${judgeId}/access`, {
         competitionId,
         hours,
+        // The QR becomes a link back to this very site, so a phone camera
+        // opens the judge's interface without installing anything.
+        webOrigin: window.location.origin,
       });
       return res.data;
     },
@@ -719,6 +743,52 @@ export function useCandidateReport(candidateId: string | undefined) {
         `/judging/results/${candidateId}`,
       );
       return res.data;
+    },
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/*                               Organizations                                 */
+/* -------------------------------------------------------------------------- */
+
+export function useCreateOrganization() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: OrganizationInput & { name: string }) => {
+      const res = await api.post<Organization>("/organizations", payload);
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: organizationsKey });
+    },
+  });
+}
+
+export function useUpdateOrganization(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: OrganizationInput) => {
+      const res = await api.patch<Organization>(`/organizations/${id}`, payload);
+      return res.data;
+    },
+    onSuccess: (updated) => {
+      // Swap the row in place so the new identity paints immediately.
+      qc.setQueryData<Organization[]>(organizationsKey, (list) =>
+        list?.map((o) => (o.id === updated.id ? updated : o)),
+      );
+      void qc.invalidateQueries({ queryKey: organizationsKey });
+    },
+  });
+}
+
+export function useDeleteOrganization() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await api.delete(`/organizations/${id}`);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: organizationsKey });
     },
   });
 }

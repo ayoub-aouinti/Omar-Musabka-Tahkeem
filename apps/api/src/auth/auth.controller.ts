@@ -4,7 +4,7 @@ import type { Request } from "express";
 import type { AuthUser } from "../common/auth.types";
 import { CurrentUser, Public } from "../common/decorators";
 import { AuthService } from "./auth.service";
-import { CodeLoginDto, LoginDto, QrLoginDto } from "./dto";
+import { CodeLoginDto, LoginDto, QrLoginDto, RegisterDto } from "./dto";
 
 @ApiTags("auth")
 @Controller("auth")
@@ -17,6 +17,13 @@ export class AuthController {
   @ApiOperation({ summary: "تسجيل دخول المدير بكلمة المرور" })
   login(@Body() dto: LoginDto) {
     return this.auth.loginWithPassword(dto.email, dto.password);
+  }
+
+  @Public()
+  @Post("register")
+  @ApiOperation({ summary: "إنشاء حساب منظّم جديد" })
+  register(@Body() dto: RegisterDto, @Req() request: Request) {
+    return this.auth.register(dto, request.ip ?? "unknown");
   }
 
   @Public()

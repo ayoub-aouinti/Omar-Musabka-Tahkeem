@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { toDisplayDigits } from "@tahkeem/shared";
 import { useCandidateReport, useCompetition, useResults } from "../hooks";
 import { useSelectedCompetition } from "../lib/competitionContext";
+import { useOrg } from "../lib/orgContext";
 import { apiErrorMessage } from "../lib/api";
 import { GENDER_LABELS } from "../lib/labels";
 import {
@@ -226,6 +227,7 @@ function CandidateReportPrint({
   onDone: () => void;
 }) {
   const { data } = useCandidateReport(candidateId);
+  const { current } = useOrg();
   const printed = useRef(false);
 
   useEffect(() => {
@@ -241,13 +243,15 @@ function CandidateReportPrint({
   return createPortal(
     <div className="print-only" dir="rtl">
       <div style={{ textAlign: "center", fontFamily: "Amiri, serif", color: "#1b1c1c" }}>
-        <img
-          src="/logo-omar.png"
-          alt=""
-          style={{ width: "20mm", height: "20mm", borderRadius: "50%" }}
-        />
+        {current?.logo ? (
+          <img
+            src={current.logo}
+            alt=""
+            style={{ width: "20mm", height: "20mm", objectFit: "contain" }}
+          />
+        ) : null}
         <p style={{ fontSize: "11pt", margin: "2mm 0 0" }}>
-          جمعية عمر بن الخطاب — دار شعبان الفهري
+          {[current?.name, current?.location].filter(Boolean).join(" — ")}
         </p>
         <p style={{ fontSize: "13pt", fontWeight: 700, margin: "1mm 0 6mm" }}>
           {data.competition.name}

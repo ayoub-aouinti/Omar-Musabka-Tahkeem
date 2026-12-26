@@ -55,6 +55,36 @@ export class JudgingService {
   }
 
   /**
+   * Who the judge is and where they are sitting: the competition and the
+   * organization running it, with its visual identity, so the judge's
+   * interface can dress itself in the association's colours.
+   */
+  async context(judgeId: string, competitionId: string) {
+    const [judge, competition] = await Promise.all([
+      this.prisma.judge.findUnique({
+        where: { id: judgeId },
+        select: { id: true, fullName: true },
+      }),
+      this.prisma.competition.findUnique({
+        where: { id: competitionId },
+        select: {
+          id: true,
+          name: true,
+          location: true,
+          organization: {
+            select: { id: true, name: true, logo: true, theme: true },
+          },
+        },
+      }),
+    ]);
+    if (!judge || !competition) {
+      throw new NotFoundException("المسابقة غير موجودة");
+    }
+    const { organization, ...rest } = competition;
+    return { judge, competition: rest, organization };
+  }
+
+  /**
    * Candidates this judge may evaluate: those explicitly assigned to them via
    * CandidateJudge, plus every candidate with no explicit judge at all whose
    * category seats this judge (CategoryJudge) — the category default. A

@@ -29,6 +29,34 @@ export interface AuthUser {
   name: string;
   role: UserRole;
   judgeId?: string;
+  /** Present for a judge signed in with a card: the competition it opens. */
+  competitionId?: string;
+  /** ISO string; when a judge's card (and so their session) runs out. */
+  expiresAt?: string;
+}
+
+export type OrganizationRole = "OWNER" | "ADMIN";
+
+/** An association running competitions on the platform. */
+export interface Organization {
+  id: string;
+  name: string;
+  description: string | null;
+  location: string | null;
+  /** A small `data:image/...` URL, or null for the generated monogram. */
+  logo: string | null;
+  theme: import("./lib/theme").OrgTheme | null;
+  role: OrganizationRole;
+  createdAt: string;
+  _count: { competitions: number; judges: number };
+}
+
+export interface OrganizationInput {
+  name?: string;
+  description?: string;
+  location?: string;
+  logo?: string | null;
+  theme?: import("./lib/theme").OrgTheme | null;
 }
 
 export interface LoginResponse {
@@ -322,6 +350,8 @@ export interface AccessGrant {
   token: string;
   /** The typed `رمز التحقّق`, e.g. ABCD-EFGH. Secret; returned once. */
   accessCode: string;
+  /** The link the QR encodes — opens the judge's web interface. */
+  joinUrl: string | null;
   qrDataUrl: string;
 }
 

@@ -18,6 +18,8 @@ export interface IssuedAccess {
   token: string;
   /** The typed `رمز التحقّق`, grouped as ABCD-EFGH. Returned exactly once. */
   accessCode: string;
+  /** The link the QR encodes, when the web address is known. Returned once. */
+  joinUrl: string | null;
   /** PNG data URI of the QR the judge scans. */
   qrDataUrl: string;
 }
@@ -35,11 +37,14 @@ function generateAccessCode(): string {
 export class JudgesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  list(search?: string) {
+  list(organizationId: string, search?: string) {
     return this.prisma.judge.findMany({
-      where: search
-        ? { fullName: { contains: search, mode: "insensitive" } }
-        : undefined,
+      where: {
+        organizationId,
+        ...(search
+          ? { fullName: { contains: search, mode: "insensitive" as const } }
+          : {}),
+      },
       orderBy: { externalNo: "asc" },
       include: {
         accessSessions: {
@@ -69,12 +74,21 @@ export class JudgesService {
   }
 
   create(input: {
+    organizationId: string;
     fullName: string;
     gender: Gender;
     residence?: string;
     externalNo?: number;
   }) {
-    return this.prisma.judge.create({ data: input });
+    return this.prisma.judge.create({
+      data: {
+        organizationId: input.organizationId,
+        fullName: input.fullName,
+        gender: input.gender,
+        residence: input.residence,
+        externalNo: input.externalNo,
+      },
+    });
   }
 
   async update(
@@ -102,6 +116,7 @@ export class JudgesService {
     judgeId: string,
     competitionId: string,
     hours: number,
+    webOrigin?: string,
   ): Promise<IssuedAccess> {
     await this.get(judgeId);
 
@@ -134,11 +149,22 @@ export class JudgesService {
       },
     });
 
-    const qrDataUrl = await QRCode.toDataURL(token, {
+    // With a known web address the QR is a link: any phone camera opens the
+    // judge's web interface straight from it. The token rides in the fragment,
+    // which browsers never send to a server, so it stays out of access logs.
+    // The mobile app's scanner posts whatever it reads; AuthService peels the
+    // token back out of the link, so one card serves both.
+    const origin = (process.env.PUBLIC_WEB_URL || webOrigin || "").replace(
+      /\/+$/,
+      "",
+    );
+    const joinUrl = origin ? `${origin}/j#${token}` : null;
+
+    const qrDataUrl = await QRCode.toDataURL(joinUrl ?? token, {
       errorCorrectionLevel: "M",
       margin: 1,
       width: 512,
-      color: { dark: "#006b33", light: "#ffffff" },
+      color: { dark: "#101828", light: "#ffffff" },
     });
 
     return {
@@ -147,6 +173,7 @@ export class JudgesService {
       expiresAt,
       token,
       accessCode: formatAccessCode(accessCode),
+      joinUrl,
       qrDataUrl,
     };
   }
@@ -173,10 +200,10 @@ export class JudgesService {
     });
   }
 
-  async stats(competitionId: string) {
+  async stats(competitionId: string, organizationId: string) {
     const now = new Date();
     const [total, active, expired] = await Promise.all([
-      this.prisma.judge.count(),
+      this.prisma.judge.count({ where: { organizationId } }),
       this.prisma.judgeAccess.count({
         where: { competitionId, revokedAt: null, expiresAt: { gt: now } },
       }),

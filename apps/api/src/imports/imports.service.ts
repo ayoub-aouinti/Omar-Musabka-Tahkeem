@@ -83,7 +83,12 @@ export class ImportsService {
     const candidateRows = this.sheet(workbook, SHEET_CANDIDATES, errors);
 
     if (judgeRows) {
-      report.judges.imported = await this.importJudges(judgeRows, dryRun, errors);
+      report.judges.imported = await this.importJudges(
+        competition.organizationId,
+        judgeRows,
+        dryRun,
+        errors,
+      );
     }
     if (candidateRows) {
       await this.importCandidates(competitionId, candidateRows, dryRun, report);
@@ -111,6 +116,7 @@ export class ImportsService {
   }
 
   private async importJudges(
+    organizationId: string,
     rows: unknown[][],
     dryRun: boolean,
     errors: RowError[],
@@ -134,7 +140,7 @@ export class ImportsService {
       if (dryRun) continue;
 
       const existing = await this.prisma.judge.findFirst({
-        where: { fullName: name },
+        where: { fullName: name, organizationId },
       });
       const data = {
         fullName: name,
@@ -146,7 +152,7 @@ export class ImportsService {
       if (existing) {
         await this.prisma.judge.update({ where: { id: existing.id }, data });
       } else {
-        await this.prisma.judge.create({ data });
+        await this.prisma.judge.create({ data: { ...data, organizationId } });
       }
     }
 

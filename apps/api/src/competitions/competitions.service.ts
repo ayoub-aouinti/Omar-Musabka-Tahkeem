@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { CriterionKind } from "@prisma/client";
+import { CriterionKind, type Prisma } from "@prisma/client";
 import {
   DEFAULT_HIFZ_BASE,
   DEFAULT_PENALTY_WEIGHTS,
@@ -49,8 +49,9 @@ const DEFAULT_PENALTY_RULES = [
 export class CompetitionsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  list() {
+  list(where: Prisma.CompetitionWhereInput) {
     return this.prisma.competition.findMany({
+      where,
       orderBy: { createdAt: "desc" },
       include: {
         _count: { select: { candidates: true, categories: true } },
@@ -112,6 +113,7 @@ export class CompetitionsService {
 
     return this.prisma.competition.create({
       data: {
+        organizationId: dto.organizationId,
         name: dto.name,
         location: dto.location,
         startDate: dto.startDate ? new Date(dto.startDate) : null,
