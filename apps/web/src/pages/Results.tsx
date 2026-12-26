@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import * as XLSX from "xlsx";
+import { exportResultsXlsx } from "../lib/exportResults";
 import { toDisplayDigits } from "@tahkeem/shared";
 import { useCandidateReport, useCompetition, useResults } from "../hooks";
 import { useSelectedCompetition } from "../lib/competitionContext";
@@ -274,6 +274,9 @@ export function ResultsPage() {
   const [printId, setPrintId] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("score");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const { current } = useOrg();
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const categoryLabel = useMemo(() => {
     const map = new Map<string, string>();
@@ -318,19 +321,20 @@ export function ResultsPage() {
     }
   }
 
-  function exportToExcel() {
-    const data = ranked.map((row) => ({
-      الترتيب: rankByCandidateId.get(row.candidate.id) ?? "",
-      المشارك: row.candidate.fullName,
-      الصنف: categoryLabel.get(row.candidate.categoryId) ?? "—",
-      "عدد المحكّمين": row.judgeCount,
-      "متوسّط الدرجة": Number(row.averageScore.toFixed(2)),
-    }));
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "النتائج");
-    const competitionName = competition.data?.name ?? "المسابقة";
-    XLSX.writeFile(workbook, `نتائج-${competitionName}.xlsx`);
+  async function exportToExcel() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      await exportResultsXlsx(
+        { name: competition.data?.name ?? "المسابقة" },
+        current,
+        results.data ?? [],
+      );
+    } catch (err) {
+      setExportError(apiErrorMessage(err));
+    } finally {
+      setExporting(false);
+    }
   }
 
   if (!selectedId) {
@@ -367,13 +371,17 @@ export function ResultsPage() {
           <Button
             variant="outline"
             icon="download"
-            disabled={ranked.length === 0}
+            disabled={ranked.length === 0 || exporting}
             onClick={exportToExcel}
           >
-            تصدير Excel
+            {exporting ? "جارٍ التصدير…" : "تصدير إكسيل"}
           </Button>
         </div>
       </header>
+
+      {exportError ? (
+        <p className="-mt-2 font-body-md text-sm text-error">{exportError}</p>
+      ) : null}
 
       {ranked.length > 0 ? (
         <p className="-mt-2 font-body-md text-sm text-on-surface-variant">
@@ -429,6 +437,10 @@ export function ResultsPage() {
                     dir={sortDir}
                     onClick={() => toggleSort("score")}
                   />
+                  <th className="px-4 py-3 text-start font-medium">العدد / 20</th>
+                  <th className="px-4 py-3 text-start font-medium">
+                    الفرع / المحفّظ(ة)
+                  </th>
                   <th className="px-4 py-3 text-end font-medium">إجراءات</th>
                 </tr>
               </thead>
@@ -474,6 +486,12 @@ export function ResultsPage() {
                       >
                         {row.averageScore.toFixed(2)}
                       </span>
+                    </td>
+                    <td className="px-4 py-3 font-headline-md text-lg text-on-surface" dir="ltr">
+                      {row.finalScoreOn20.toFixed(2)}
+                    </td>
+                    <td className="px-4 py-3 font-body-md text-sm text-on-surface-variant">
+                      {row.candidate.teacherName ?? "—"}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-2">

@@ -18,7 +18,7 @@ async function fetchAll(competitionId: string): Promise<CandidateListItem[]> {
 }
 
 /** Excel embeds PNG/JPEG only; logos are stored as WebP, so re-encode. */
-async function logoAsPng(
+export async function logoAsPng(
   dataUrl: string,
 ): Promise<{ base64: string; width: number; height: number } | null> {
   try {

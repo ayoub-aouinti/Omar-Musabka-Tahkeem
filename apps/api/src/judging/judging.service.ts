@@ -423,10 +423,38 @@ export class JudgingService {
         ...(categoryId ? { candidate: { categoryId } } : {}),
       },
       include: {
-        candidate: { select: { id: true, fullName: true, categoryId: true } },
+        candidate: {
+          select: {
+            id: true,
+            fullName: true,
+            categoryId: true,
+            externalId: true,
+            teacherName: true,
+            category: { select: { labelAr: true, hizbCount: true } },
+          },
+        },
         judge: { select: { id: true, fullName: true } },
       },
     });
+
+    // The maximum total depends on the class (some criteria apply to some
+    // classes only), so resolve it once per class to express scores out of 20.
+    const maxTotalByHizb = new Map<number, number>();
+    for (const hizbCount of new Set(
+      sessions.map((s) => s.candidate.category.hizbCount),
+    )) {
+      const scoring = await this.competitions.getScoringConfig(
+        competitionId,
+        hizbCount,
+      );
+      maxTotalByHizb.set(
+        hizbCount,
+        round2(
+          scoring.hifzBase +
+            scoring.directCriteria.reduce((sum, c) => sum + c.maxPoints, 0),
+        ),
+      );
+    }
 
     const byCandidate = new Map<
       string,
@@ -443,16 +471,21 @@ export class JudgingService {
     }
 
     return [...byCandidate.values()]
-      .map(({ candidate, scores }) => ({
-        candidate,
-        judgeCount: scores.length,
-        averageScore:
+      .map(({ candidate, scores }) => {
+        const averageScore =
           scores.length === 0
             ? 0
-            : Math.round(
-                (scores.reduce((a, b) => a + b, 0) / scores.length) * 100,
-              ) / 100,
-      }))
+            : round2(scores.reduce((a, b) => a + b, 0) / scores.length);
+        const maxTotal = maxTotalByHizb.get(candidate.category.hizbCount) ?? 0;
+        return {
+          candidate,
+          judgeCount: scores.length,
+          averageScore,
+          maxTotal,
+          finalScoreOn20:
+            maxTotal > 0 ? round2((averageScore / maxTotal) * 20) : 0,
+        };
+      })
       .sort((a, b) => b.averageScore - a.averageScore);
   }
 

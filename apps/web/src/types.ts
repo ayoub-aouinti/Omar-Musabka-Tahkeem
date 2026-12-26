@@ -476,9 +476,18 @@ export interface ImportReport {
 }
 
 export interface ResultRow {
-  candidate: { id: string; fullName: string; categoryId: string };
+  candidate: {
+    id: string;
+    fullName: string;
+    categoryId: string;
+    externalId: number | null;
+    teacherName: string | null;
+    category: { labelAr: string; hizbCount: number };
+  };
   judgeCount: number;
   averageScore: number;
+  maxTotal: number;
+  finalScoreOn20: number;
 }
 
 export interface CandidateReportQuestion {
