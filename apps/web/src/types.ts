@@ -328,8 +328,15 @@ export interface Judge {
   fullName: string;
   gender: Gender;
   residence: string | null;
+  /** Free fields the association added: phone, speciality… */
+  extraFields: JudgeExtraField[];
   accessSessions: AccessSession[];
   _count: { judgingSessions: number };
+}
+
+export interface JudgeExtraField {
+  label: string;
+  value: string;
 }
 
 export interface JudgeCreate {
@@ -337,9 +344,16 @@ export interface JudgeCreate {
   gender: Gender;
   residence?: string;
   externalNo?: number;
+  extraFields?: JudgeExtraField[];
 }
 
-export type JudgeUpdate = Partial<JudgeCreate>;
+export interface JudgeUpdate {
+  fullName?: string;
+  gender?: Gender;
+  residence?: string | null;
+  externalNo?: number | null;
+  extraFields?: JudgeExtraField[];
+}
 
 export interface AccessGrant {
   id: string;

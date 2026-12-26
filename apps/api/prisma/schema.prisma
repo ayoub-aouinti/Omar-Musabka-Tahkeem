@@ -90,6 +90,8 @@ model Judge {
   fullName   String
   gender     Gender
   residence  String?
+  /// Free fields the association adds to a judge: `[{ label, value }]`.
+  extraFields Json   @default("[]")
   /// Set only when the judge has a permanent password login.
   userId     String? @unique
 

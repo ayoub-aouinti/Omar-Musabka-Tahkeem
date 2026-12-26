@@ -42,6 +42,15 @@ function generateAccessCode(): string {
   return code;
 }
 
+type ExtraField = { label: string; value: string };
+
+/** Trim, and drop fields left without a name. */
+function cleanExtraFields(fields?: ExtraField[]): ExtraField[] {
+  return (fields ?? [])
+    .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
+    .filter((f) => f.label.length > 0);
+}
+
 @Injectable()
 export class JudgesService {
   constructor(private readonly prisma: PrismaService) {}
@@ -88,24 +97,47 @@ export class JudgesService {
     gender: Gender;
     residence?: string;
     externalNo?: number;
+    extraFields?: ExtraField[];
   }) {
     return this.prisma.judge.create({
       data: {
         organizationId: input.organizationId,
         fullName: input.fullName,
         gender: input.gender,
-        residence: input.residence,
+        residence: input.residence?.trim() || null,
         externalNo: input.externalNo,
+        extraFields: cleanExtraFields(input.extraFields),
       },
     });
   }
 
   async update(
     id: string,
-    input: Partial<{ fullName: string; gender: Gender; residence: string }>,
+    input: Partial<{
+      fullName: string;
+      gender: Gender;
+      residence: string | null;
+      externalNo: number | null;
+      extraFields: ExtraField[];
+    }>,
   ) {
     await this.get(id);
-    return this.prisma.judge.update({ where: { id }, data: input });
+    return this.prisma.judge.update({
+      where: { id },
+      data: {
+        fullName: input.fullName?.trim(),
+        gender: input.gender,
+        ...(input.residence !== undefined
+          ? { residence: input.residence?.trim() || null }
+          : {}),
+        ...(input.externalNo !== undefined
+          ? { externalNo: input.externalNo }
+          : {}),
+        ...(input.extraFields !== undefined
+          ? { extraFields: cleanExtraFields(input.extraFields) }
+          : {}),
+      },
+    });
   }
 
   async remove(id: string) {

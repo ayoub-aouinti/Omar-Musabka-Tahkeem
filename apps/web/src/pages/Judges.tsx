@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { toDisplayDigits } from "@tahkeem/shared";
 import {
@@ -11,6 +11,7 @@ import {
   useJudges,
   useRevokeAccess,
   useUpdateAccess,
+  useUpdateJudge,
 } from "../hooks";
 import { useSelectedCompetition } from "../lib/competitionContext";
 import { useOrg } from "../lib/orgContext";
@@ -37,7 +38,7 @@ import {
   Skeleton,
   Spinner,
 } from "../components/ui";
-import type { AccessGrant, Gender, Judge } from "../types";
+import type { AccessGrant, Gender, Judge, JudgeExtraField } from "../types";
 
 const DURATIONS = [
   { hours: 4, label: "4 ساعات" },
@@ -169,28 +170,77 @@ function StatCard({ label, value }: { label: string; value: number }) {
   );
 }
 
-/* --------------------------- new-judge modal ------------------------------ */
+/* ------------------------ new / edit judge modal -------------------------- */
 
-function NewJudgeModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+type FieldDraft = JudgeExtraField & { key: number };
+let draftKey = 0;
+
+function draftOf(judge: Judge | null) {
+  return {
+    fullName: judge?.fullName ?? "",
+    gender: (judge?.gender ?? "MALE") as Gender,
+    residence: judge?.residence ?? "",
+    externalNo: judge?.externalNo != null ? String(judge.externalNo) : "",
+    extraFields: (judge?.extraFields ?? []).map(
+      (f): FieldDraft => ({ ...f, key: ++draftKey }),
+    ),
+  };
+}
+
+/**
+ * Create a judge, or edit one (`judge` set). Beyond the fixed fields, the
+ * association can add its own (phone, speciality…) and remove them again.
+ */
+function JudgeFormModal({
+  judge,
+  knownLabels,
+  onClose,
+}: {
+  judge: Judge | null;
+  /** Field names already used for other judges, offered as suggestions. */
+  knownLabels: string[];
+  onClose: () => void;
+}) {
   const create = useCreateJudge();
-  const [form, setForm] = useState({
-    fullName: "",
-    gender: "MALE" as Gender,
-    residence: "",
-    externalNo: "",
-  });
+  const update = useUpdateJudge();
+  const [form, setForm] = useState(() => draftOf(judge));
   const [error, setError] = useState<string | null>(null);
+  const saving = create.isPending || update.isPending;
+
+  const setField = (key: number, patch: Partial<JudgeExtraField>) =>
+    setForm((f) => ({
+      ...f,
+      extraFields: f.extraFields.map((x) => (x.key === key ? { ...x, ...patch } : x)),
+    }));
+
+  const unnamed = form.extraFields.some((f) => !f.label.trim() && f.value.trim());
 
   async function submit() {
     setError(null);
+    const extraFields = form.extraFields
+      .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
+      .filter((f) => f.label);
     try {
-      await create.mutateAsync({
-        fullName: form.fullName.trim(),
-        gender: form.gender,
-        residence: form.residence.trim() || undefined,
-        externalNo: form.externalNo ? Number(form.externalNo) : undefined,
-      });
-      setForm({ fullName: "", gender: "MALE", residence: "", externalNo: "" });
+      if (judge) {
+        await update.mutateAsync({
+          id: judge.id,
+          payload: {
+            fullName: form.fullName.trim(),
+            gender: form.gender,
+            residence: form.residence.trim() || null,
+            externalNo: form.externalNo ? Number(form.externalNo) : null,
+            extraFields,
+          },
+        });
+      } else {
+        await create.mutateAsync({
+          fullName: form.fullName.trim(),
+          gender: form.gender,
+          residence: form.residence.trim() || undefined,
+          externalNo: form.externalNo ? Number(form.externalNo) : undefined,
+          extraFields,
+        });
+      }
       onClose();
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -198,7 +248,11 @@ function NewJudgeModal({ open, onClose }: { open: boolean; onClose: () => void }
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="محكّم جديد">
+    <Modal
+      open
+      onClose={onClose}
+      title={judge ? "تعديل بيانات المحكّم" : "محكّم جديد"}
+    >
       <div className="flex flex-col gap-4">
         {error ? (
           <Banner tone="error" onDismiss={() => setError(null)}>
@@ -253,14 +307,90 @@ function NewJudgeModal({ open, onClose }: { open: boolean; onClose: () => void }
             }
           />
         </div>
+
+        <div className="flex flex-col gap-2 border-t border-outline-variant pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-label-md text-sm text-on-surface-variant">
+              خانات إضافية
+            </span>
+            <Button
+              variant="outline"
+              icon="add"
+              disabled={form.extraFields.length >= 20}
+              onClick={() =>
+                setForm((f) => ({
+                  ...f,
+                  extraFields: [
+                    ...f.extraFields,
+                    { key: ++draftKey, label: "", value: "" },
+                  ],
+                }))
+              }
+            >
+              إضافة خانة
+            </Button>
+          </div>
+          {form.extraFields.length === 0 ? (
+            <p className="font-body-md text-xs leading-6 text-on-surface-variant">
+              أضف ما تحتاجه الجمعية من بيانات: الهاتف، الاختصاص، الإجازة…
+            </p>
+          ) : (
+            form.extraFields.map((field) => (
+              <div key={field.key} className="flex items-center gap-2">
+                <Input
+                  value={field.label}
+                  list="judge-field-labels"
+                  maxLength={60}
+                  placeholder="اسم الخانة"
+                  aria-label="اسم الخانة"
+                  className="w-2/5 min-w-0"
+                  onChange={(e) => setField(field.key, { label: e.target.value })}
+                />
+                <Input
+                  value={field.value}
+                  maxLength={300}
+                  placeholder="القيمة"
+                  aria-label={`قيمة ${field.label || "الخانة"}`}
+                  className="min-w-0 flex-1"
+                  onChange={(e) => setField(field.key, { value: e.target.value })}
+                />
+                <button
+                  type="button"
+                  aria-label={`حذف خانة ${field.label}`}
+                  title="حذف الخانة"
+                  onClick={() =>
+                    setForm((f) => ({
+                      ...f,
+                      extraFields: f.extraFields.filter((x) => x.key !== field.key),
+                    }))
+                  }
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-error"
+                >
+                  <Icon name="delete" className="text-[20px]" />
+                </button>
+              </div>
+            ))
+          )}
+          <datalist id="judge-field-labels">
+            {knownLabels.map((label) => (
+              <option key={label} value={label} />
+            ))}
+          </datalist>
+          {unnamed ? (
+            <p className="font-body-md text-xs text-error">
+              سمِّ كل خانة لها قيمة، وإلا لن تُحفظ.
+            </p>
+          ) : null}
+        </div>
+
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             إلغاء
           </Button>
           <Button
             icon="save"
-            loading={create.isPending}
-            disabled={!form.fullName.trim()}
+            loading={saving}
+            disabled={form.fullName.trim().length < 2 || unnamed}
             onClick={submit}
           >
             حفظ
@@ -568,7 +698,18 @@ export function JudgesPage() {
   const revoke = useRevokeAccess();
   const del = useDeleteJudge();
 
-  const [newOpen, setNewOpen] = useState(false);
+  // `null` = closed, "new" = creating, otherwise the judge being edited.
+  const [formFor, setFormFor] = useState<Judge | "new" | null>(null);
+  const knownLabels = useMemo(
+    () => [
+      ...new Set(
+        (judges.data ?? []).flatMap((j) =>
+          (j.extraFields ?? []).map((f) => f.label),
+        ),
+      ),
+    ],
+    [judges.data],
+  );
   const [accessJudge, setAccessJudge] = useState<Judge | null>(null);
   const [cardId, setCardId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -602,7 +743,7 @@ export function JudgesPage() {
             إدارة المحكّمين وتوليد حسابات الدخول المؤقّتة
           </p>
         </div>
-        <Button icon="person_add" onClick={() => setNewOpen(true)}>
+        <Button icon="person_add" onClick={() => setFormFor("new")}>
           محكّم جديد
         </Button>
       </header>
@@ -679,6 +820,13 @@ export function JudgesPage() {
                     >
                       <td className="px-4 py-3 font-body-md text-sm font-medium text-on-surface">
                         {judge.fullName}
+                        {(judge.extraFields ?? []).length > 0 ? (
+                          <span className="mt-0.5 block font-body-md text-xs font-normal leading-5 text-on-surface-variant">
+                            {judge.extraFields
+                              .map((f) => (f.value ? `${f.label}: ${f.value}` : f.label))
+                              .join("، ")}
+                          </span>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3 font-body-md text-sm text-on-surface-variant">
                         {GENDER_LABELS[judge.gender]}
@@ -722,6 +870,13 @@ export function JudgesPage() {
                           ) : null}
                           <Button
                             variant="ghost"
+                            icon="edit"
+                            onClick={() => setFormFor(judge)}
+                          >
+                            تعديل
+                          </Button>
+                          <Button
+                            variant="ghost"
                             icon="delete"
                             onClick={() => removeJudge(judge)}
                           >
@@ -738,7 +893,14 @@ export function JudgesPage() {
         )}
       </Card>
 
-      <NewJudgeModal open={newOpen} onClose={() => setNewOpen(false)} />
+      {formFor ? (
+        <JudgeFormModal
+          key={formFor === "new" ? "new" : formFor.id}
+          judge={formFor === "new" ? null : formFor}
+          knownLabels={knownLabels}
+          onClose={() => setFormFor(null)}
+        />
+      ) : null}
       <AccessModal judge={accessJudge} onClose={() => setAccessJudge(null)} />
       <SavedCardModal accessId={cardId} onClose={() => setCardId(null)} />
     </div>
