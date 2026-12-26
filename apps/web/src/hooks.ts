@@ -702,6 +702,41 @@ export function useGrantAccess() {
   });
 }
 
+/** A live card, as issued — to view, reprint or download it again. */
+export function useAccessCard(accessId: string | undefined) {
+  return useQuery({
+    queryKey: ["judges", "card", accessId ?? ""],
+    enabled: Boolean(accessId),
+    // Secrets: never serve a stale copy, never keep it around.
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const res = await api.get<AccessGrant>(`/judges/access/${accessId}/card`, {
+        params: { webOrigin: window.location.origin },
+      });
+      return res.data;
+    },
+  });
+}
+
+/** Change a live card's validity to `hours` from now. */
+export function useUpdateAccess() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ accessId, hours }: { accessId: string; hours: number }) => {
+      const res = await api.patch<AccessGrant>(`/judges/access/${accessId}`, {
+        hours,
+        webOrigin: window.location.origin,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["judges"] });
+    },
+  });
+}
+
 export function useRevokeAccess() {
   const qc = useQueryClient();
   return useMutation({

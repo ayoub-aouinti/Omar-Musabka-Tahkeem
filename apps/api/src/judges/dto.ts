@@ -26,6 +26,23 @@ export class UpdateJudgeDto {
   @IsOptional() @IsString() residence?: string;
 }
 
+const WEB_ORIGIN = {
+  require_tld: false,
+  require_protocol: true,
+  protocols: ["http", "https"],
+};
+
+/** Change a live card's validity: `hours` from now. */
+export class UpdateAccessDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(72, { message: "أقصى مدة للجلسة المؤقتة 72 ساعة" })
+  hours!: number;
+
+  @IsOptional() @IsUrl(WEB_ORIGIN) webOrigin?: string;
+}
+
 export class IssueAccessDto {
   @IsString() competitionId!: string;
 

@@ -1,12 +1,15 @@
-import { toArabicDigits, toDisplayDigits } from "@tahkeem/shared";
+import { useEffect, useRef } from "react";
+import { toDisplayDigits } from "@tahkeem/shared";
 import type { PassageVerse } from "../types";
 
 /**
  * Renders a full mushaf page (or pages) in the Qaloun Uthmanic typeface, styled
  * after a printed mushaf: a parchment page frame and a gilded double-bordered
  * surah-name band. Verses within the question span carry `highlighted` and get
- * a subtle grey wash — not green — so the passage reads like a printed page
- * with a marked stretch.
+ * a soft wash, so the passage reads like a printed page with a marked stretch.
+ *
+ * Each `ayaText` already ends with the mushaf's own ayah-number ornament, so no
+ * second number is drawn.
  */
 export function MushafPage({
   verses,
@@ -15,6 +18,20 @@ export function MushafPage({
   verses: PassageVerse[];
   pages?: string[];
 }) {
+  const firstHighlighted = useRef<HTMLSpanElement>(null);
+  const firstHighlightedId = verses.find((v) => v.highlighted)?.id;
+
+  // A question can start anywhere on the page: bring its first verse into view
+  // whenever a passage is opened, so the reader never has to hunt for it.
+  useEffect(() => {
+    if (firstHighlightedId == null) return;
+    // After layout (and the mushaf font) settle, or the offset is stale.
+    const id = window.requestAnimationFrame(() => {
+      firstHighlighted.current?.scrollIntoView({ block: "start" });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [firstHighlightedId]);
+
   if (verses.length === 0) {
     return (
       <p className="py-12 text-center font-body-md text-sm text-on-surface-variant">
@@ -32,16 +49,12 @@ export function MushafPage({
         </div>
       ) : null}
 
-      <div className="rounded-xl border-2 border-primary-container/40 bg-[#fbf6e9] p-6 leading-[2.7] shadow-inner ring-1 ring-inset ring-primary-container/20 sm:p-8">
+      <div className="rounded-xl border-2 border-primary-container/40 bg-[#fbf6e9] p-5 shadow-inner ring-1 ring-inset ring-primary-container/20 sm:p-8">
         {/*
-         * text-right, not text-justify: the mushaf panel is a narrow modal
-         * column, and CSS justify has no kashida support -- once a line holds
-         * only one or two words it stretches the gap between them to fill the
-         * line, which reads as broken rather than "printed". A non-breaking
-         * space glues each ayah number to its verse's last word so the
-         * number circle never wraps onto a line by itself.
+         * text-right, not text-justify: CSS justify has no kashida support, so
+         * a short last line would be stretched by widening word gaps.
          */}
-        <p className="text-right font-mushaf text-xl text-on-surface sm:text-2xl">
+        <p className="text-right font-mushaf text-[1.45rem] leading-[2.5] text-on-surface sm:text-[1.7rem]">
           {verses.map((verse) => (
             <span key={verse.id}>
               {verse.startsSurah ? (
@@ -53,23 +66,22 @@ export function MushafPage({
                   <span className="h-px flex-1 bg-primary-container/40" aria-hidden />
                 </span>
               ) : null}
+              {/*
+               * The wash is translucent and blended (multiply) with NO padding.
+               * An inline background is painted line by line, and this typeface
+               * reaches well above and below its line box: an opaque fill on one
+               * line painted over the dots and vowel marks of the line before
+               * it, which made the highlighted text look broken.
+               */}
               <span
+                ref={verse.id === firstHighlightedId ? firstHighlighted : undefined}
                 className={
                   verse.highlighted
-                    ? "rounded bg-surface-container-highest px-1 py-0.5 [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
+                    ? "scroll-mt-28 bg-primary/[0.13] mix-blend-multiply [box-decoration-break:clone] [-webkit-box-decoration-break:clone]"
                     : undefined
                 }
               >
-                {verse.ayaText}
-                {" "}
-                {/* Amiri, not font-mushaf: UthmanicQaloun substitutes Arabic-Indic
-                    digits with a plain ayah-end rosette (no numeral drawn), so the
-                    number itself needs a font that actually renders the digit. The
-                    non-breaking space above keeps the circle glued to the verse's
-                    last word instead of wrapping onto a line by itself. */}
-                <span className="mx-1 inline-flex h-7 w-7 items-center justify-center rounded-full border border-primary-container/50 bg-primary-container/10 align-middle font-arabic-body text-sm leading-none text-primary">
-                  {toArabicDigits(verse.ayaNumber)}
-                </span>{" "}
+                {verse.ayaText}{" "}
               </span>
             </span>
           ))}

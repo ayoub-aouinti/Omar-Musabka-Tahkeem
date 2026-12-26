@@ -9,6 +9,8 @@ import {
   type CandidateFilters,
 } from "../hooks";
 import { useSelectedCompetition } from "../lib/competitionContext";
+import { useOrg } from "../lib/orgContext";
+import { exportCandidatesXlsx } from "../lib/exportCandidates";
 import { useDebounce } from "../lib/useDebounce";
 import { apiErrorMessage } from "../lib/api";
 import { GENDER_LABELS, JUDGING_STATUS_LABELS } from "../lib/labels";
@@ -190,6 +192,8 @@ export function CandidatesPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const { current: organization } = useOrg();
 
   const debouncedSearch = useDebounce(search);
 
@@ -251,9 +255,34 @@ export function CandidatesPage() {
             {toDisplayDigits(total)} مشارك في {competition.data?.name ?? "المسابقة"}
           </p>
         </div>
-        <Link to="/candidates/new">
-          <Button icon="person_add">مشارك جديد</Button>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            icon="download"
+            loading={exporting}
+            disabled={total === 0}
+            onClick={async () => {
+              if (!selectedId) return;
+              setExporting(true);
+              try {
+                const count = await exportCandidatesXlsx(
+                  { id: selectedId, name: competition.data?.name ?? "المسابقة" },
+                  organization,
+                );
+                setNotice(`صُدّرت قائمة ${toDisplayDigits(count)} مشارك إلى ملف إكسيل.`);
+              } catch (err) {
+                setNotice(`تعذّر التصدير: ${apiErrorMessage(err)}`);
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            تصدير إكسيل
+          </Button>
+          <Link to="/candidates/new">
+            <Button icon="person_add">مشارك جديد</Button>
+          </Link>
+        </div>
       </header>
 
       <Card className="flex flex-wrap items-end gap-3 p-4">

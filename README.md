@@ -94,7 +94,7 @@ Judges have no password. An admin issues a temporary card for a competition, car
 | **QR code** | a 256-bit token | unguessable |
 | **رمز التحقّق** | 8 characters, `ABCD-EFGH` | ~10¹² |
 
-Only SHA-256 hashes are stored, so a database leak cannot be replayed. The card stays valid for repeated logins until it expires or is revoked — redeeming either secret just stamps `consumedAt` with the latest use, for display only.
+Sign-in checks SHA-256 hashes. So that an organiser can reopen, reprint, download or re-time a live card, the two secrets are also kept AES-GCM encrypted with a key derived from `JWT_SECRET` (`apps/api/src/common/secret-box.ts`) — the key lives in the server environment, so a database leak alone still cannot be replayed. Changing `JWT_SECRET` makes saved cards unshowable (they keep working); re-issue them. The card stays valid for repeated logins until it expires or is revoked — redeeming either secret just stamps `consumedAt` with the latest use, for display only.
 
 The typed code is short enough to be worth guessing, so it leans on two defences together: it expires within hours, and the API caps attempts at 6 per client per 15 minutes. Lengthening the expiry without revisiting that trade-off would be a mistake.
 

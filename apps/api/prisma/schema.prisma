@@ -110,8 +110,10 @@ model Judge {
 
 /// A short-lived credential handed to a judge, carrying two equivalent secrets:
 /// the long token inside the QR code, and a short `رمز التحقّق` the judge can
-/// type when the camera will not cooperate. Only SHA-256 hashes are stored, so a
-/// database leak cannot be replayed. Reusable until it expires or is revoked:
+/// type when the camera will not cooperate. Sign-in checks SHA-256 hashes; the
+/// secrets are additionally kept encrypted (key outside the database) so the
+/// organiser can reopen and reprint a card — a database leak alone still cannot
+/// be replayed. Reusable until it expires or is revoked:
 /// redeeming *either* secret stamps `consumedAt` with the latest use, but does
 /// not retire the credential — a judge may log in again on the same card.
 model JudgeAccess {
@@ -122,6 +124,10 @@ model JudgeAccess {
   tokenHash     String    @unique
   /// SHA-256 of the typed verification code (8 chars, shown once).
   codeHash      String    @unique
+  /// The two secrets, AES-GCM encrypted (see common/secret-box.ts), so the card
+  /// can be shown again. Null on cards issued before cards were kept.
+  tokenEnc      String?
+  codeEnc       String?
   /// Non-secret reference (e.g. QX-9902) so support can identify a card.
   displayCode   String
   expiresAt     DateTime

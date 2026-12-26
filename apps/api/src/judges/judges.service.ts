@@ -1,5 +1,9 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import type { Gender } from "@prisma/client";
 import {
   ACCESS_CODE_ALPHABET,
@@ -8,17 +12,22 @@ import {
 } from "@tahkeem/shared";
 import * as QRCode from "qrcode";
 import { hashToken } from "../auth/auth.service";
+import { open, seal } from "../common/secret-box";
 import { PrismaService } from "../prisma/prisma.service";
 
 export interface IssuedAccess {
   id: string;
   displayCode: string;
   expiresAt: Date;
-  /** Plaintext token — returned exactly once, at issue time. */
+  judgeId: string;
+  judgeName: string;
+  competitionId: string;
+  competitionName: string;
+  /** Plaintext token inside the QR. */
   token: string;
-  /** The typed `رمز التحقّق`, grouped as ABCD-EFGH. Returned exactly once. */
+  /** The typed `رمز التحقّق`, grouped as ABCD-EFGH. */
   accessCode: string;
-  /** The link the QR encodes, when the web address is known. Returned once. */
+  /** The link the QR encodes, when the web address is known. */
   joinUrl: string | null;
   /** PNG data URI of the QR the judge scans. */
   qrDataUrl: string;
@@ -118,7 +127,7 @@ export class JudgesService {
     hours: number,
     webOrigin?: string,
   ): Promise<IssuedAccess> {
-    await this.get(judgeId);
+    const judge = await this.get(judgeId);
 
     const competition = await this.prisma.competition.findUnique({
       where: { id: competitionId },
@@ -130,7 +139,8 @@ export class JudgesService {
       data: { revokedAt: new Date() },
     });
 
-    // 256 bits of entropy: unguessable, and only its hash is persisted.
+    // 256 bits of entropy: unguessable. Sign-in checks its hash; the sealed
+    // copy only serves to show the card again.
     const token = randomBytes(32).toString("base64url");
     // Short enough to type off a printed card; safe only because the credential
     // is short-lived and guesses are throttled in AuthService.
@@ -144,11 +154,96 @@ export class JudgesService {
         competitionId,
         tokenHash: hashToken(token),
         codeHash: hashToken(accessCode),
+        tokenEnc: seal(token),
+        codeEnc: seal(accessCode),
         displayCode,
         expiresAt,
       },
     });
 
+    return this.renderCard(
+      {
+        id: access.id,
+        displayCode,
+        expiresAt,
+        judgeId,
+        judgeName: judge.fullName,
+        competitionId,
+        competitionName: competition.name,
+      },
+      token,
+      accessCode,
+      webOrigin,
+    );
+  }
+
+  /**
+   * A card that is still live, as it was issued — to look at again, reprint or
+   * download. Cards issued before cards were kept have nothing to show.
+   */
+  async getCard(accessId: string, webOrigin?: string): Promise<IssuedAccess> {
+    const access = await this.prisma.judgeAccess.findUnique({
+      where: { id: accessId },
+      include: {
+        judge: { select: { fullName: true } },
+        competition: { select: { name: true } },
+      },
+    });
+    if (!access) throw new NotFoundException("البطاقة غير موجودة");
+    if (access.revokedAt) throw new BadRequestException("أُلغيت هذه البطاقة");
+    if (access.expiresAt <= new Date()) {
+      throw new BadRequestException("انتهت صلاحية هذه البطاقة. ولّد بطاقة جديدة");
+    }
+
+    const token = open(access.tokenEnc);
+    const accessCode = open(access.codeEnc);
+    if (!token || !accessCode) {
+      throw new BadRequestException(
+        "هذه البطاقة أُصدرت قبل تفعيل حفظ البطاقات ولا يمكن عرضها. ولّد بطاقة جديدة",
+      );
+    }
+
+    return this.renderCard(
+      {
+        id: access.id,
+        displayCode: access.displayCode,
+        expiresAt: access.expiresAt,
+        judgeId: access.judgeId,
+        judgeName: access.judge.fullName,
+        competitionId: access.competitionId,
+        competitionName: access.competition.name,
+      },
+      token,
+      accessCode,
+      webOrigin,
+    );
+  }
+
+  /**
+   * Change how long a live card lasts: `hours` from now. The same QR and code
+   * keep working. A judge already signed in holds a session cut to the old
+   * expiry, so after an extension they sign in once more with the same card.
+   */
+  async updateAccess(accessId: string, hours: number, webOrigin?: string) {
+    const access = await this.prisma.judgeAccess.findUnique({
+      where: { id: accessId },
+    });
+    if (!access) throw new NotFoundException("البطاقة غير موجودة");
+    if (access.revokedAt) throw new BadRequestException("أُلغيت هذه البطاقة");
+
+    await this.prisma.judgeAccess.update({
+      where: { id: accessId },
+      data: { expiresAt: new Date(Date.now() + hours * 3600 * 1000) },
+    });
+    return this.getCard(accessId, webOrigin);
+  }
+
+  private async renderCard(
+    card: Omit<IssuedAccess, "token" | "accessCode" | "joinUrl" | "qrDataUrl">,
+    token: string,
+    accessCode: string,
+    webOrigin?: string,
+  ): Promise<IssuedAccess> {
     // With a known web address the QR is a link: any phone camera opens the
     // judge's web interface straight from it. The token rides in the fragment,
     // which browsers never send to a server, so it stays out of access logs.
@@ -168,9 +263,7 @@ export class JudgesService {
     });
 
     return {
-      id: access.id,
-      displayCode,
-      expiresAt,
+      ...card,
       token,
       accessCode: formatAccessCode(accessCode),
       joinUrl,

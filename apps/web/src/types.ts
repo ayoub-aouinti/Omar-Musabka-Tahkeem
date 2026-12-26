@@ -346,9 +346,13 @@ export interface AccessGrant {
   /** Non-secret support reference, e.g. QX-9902. */
   displayCode: string;
   expiresAt: string;
-  /** The QR payload. Secret; returned once. */
+  judgeId: string;
+  judgeName: string;
+  competitionId: string;
+  competitionName: string;
+  /** The QR payload. Secret. */
   token: string;
-  /** The typed `رمز التحقّق`, e.g. ABCD-EFGH. Secret; returned once. */
+  /** The typed `رمز التحقّق`, e.g. ABCD-EFGH. Secret. */
   accessCode: string;
   /** The link the QR encodes — opens the judge's web interface. */
   joinUrl: string | null;

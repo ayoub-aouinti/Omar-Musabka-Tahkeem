@@ -13,7 +13,12 @@ import { UserRole } from "@prisma/client";
 import { AccessService } from "../access/access.service";
 import type { AuthUser } from "../common/auth.types";
 import { CurrentUser, Roles } from "../common/decorators";
-import { CreateJudgeDto, IssueAccessDto, UpdateJudgeDto } from "./dto";
+import {
+  CreateJudgeDto,
+  IssueAccessDto,
+  UpdateAccessDto,
+  UpdateJudgeDto,
+} from "./dto";
 import { JudgesService } from "./judges.service";
 
 @ApiTags("judges")
@@ -44,6 +49,30 @@ export class JudgesController {
   ) {
     await this.access.assertCompetition(user, competitionId);
     return this.judges.listAccess(competitionId);
+  }
+
+  @Get("access/:accessId/card")
+  @ApiOperation({ summary: "عرض بطاقة سارية من جديد (QR + رمز التحقّق)" })
+  async card(
+    @CurrentUser() user: AuthUser,
+    @Param("accessId") accessId: string,
+    @Query("webOrigin") webOrigin?: string,
+  ) {
+    await this.access.assertJudgeAccess(user, accessId);
+    // Only ever used to build a link; anything that is not http(s) is dropped.
+    const origin = /^https?:\/\/[^\s/]+$/.test(webOrigin ?? "") ? webOrigin : undefined;
+    return this.judges.getCard(accessId, origin);
+  }
+
+  @Patch("access/:accessId")
+  @ApiOperation({ summary: "تغيير مدّة صلاحية بطاقة سارية" })
+  async updateAccess(
+    @CurrentUser() user: AuthUser,
+    @Param("accessId") accessId: string,
+    @Body() dto: UpdateAccessDto,
+  ) {
+    await this.access.assertJudgeAccess(user, accessId);
+    return this.judges.updateAccess(accessId, dto.hours, dto.webOrigin);
   }
 
   @Get("stats")

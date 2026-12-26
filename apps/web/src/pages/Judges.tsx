@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { toDisplayDigits } from "@tahkeem/shared";
 import {
+  useAccessCard,
   useCompetitions,
   useCreateJudge,
   useDeleteJudge,
@@ -9,11 +10,18 @@ import {
   useJudgeStats,
   useJudges,
   useRevokeAccess,
+  useUpdateAccess,
 } from "../hooks";
 import { useSelectedCompetition } from "../lib/competitionContext";
 import { useOrg } from "../lib/orgContext";
 import { useDebounce } from "../lib/useDebounce";
 import { apiErrorMessage } from "../lib/api";
+import {
+  fileSafe,
+  formatCardExpiry,
+  renderCardPng,
+  saveBlob,
+} from "../lib/judgeCard";
 import { GENDER_LABELS } from "../lib/labels";
 import {
   Banner,
@@ -27,6 +35,7 @@ import {
   Modal,
   Select,
   Skeleton,
+  Spinner,
 } from "../components/ui";
 import type { AccessGrant, Gender, Judge } from "../types";
 
@@ -36,14 +45,7 @@ const DURATIONS = [
   { hours: 24, label: "24 ساعة" },
 ];
 
-function formatExpiry(iso: string): string {
-  return toDisplayDigits(
-    new Intl.DateTimeFormat("ar-TN-u-ca-gregory", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(new Date(iso)),
-  );
-}
+const formatExpiry = formatCardExpiry;
 
 /**
  * The card the admin hands to the judge, rendered as a direct child of <body>
@@ -53,12 +55,14 @@ function formatExpiry(iso: string): string {
  */
 function PrintSheet({
   judgeName,
+  competitionName,
   qrDataUrl,
   accessCode,
   displayCode,
   expiresAt,
 }: {
   judgeName: string;
+  competitionName: string;
   qrDataUrl: string;
   accessCode: string;
   displayCode: string;
@@ -86,7 +90,7 @@ function PrintSheet({
           {[current?.name, current?.location].filter(Boolean).join(" — ")}
         </p>
         <p style={{ fontSize: "10pt", margin: "1mm 0 6mm", color: "#5f5e5e" }}>
-          بطاقة دخول المحكّم إلى منصّة التحكيم
+          {competitionName} — بطاقة دخول المحكّم
         </p>
 
         <p style={{ fontSize: "18pt", fontWeight: 700, margin: "0 0 4mm" }}>
@@ -267,6 +271,181 @@ function NewJudgeModal({ open, onClose }: { open: boolean; onClose: () => void }
   );
 }
 
+/* ------------------------------ the card ---------------------------------- */
+
+/**
+ * A judge's card with everything that can be done to it: print, download as an
+ * image, or change how long it lasts. Used right after issuing a card and when
+ * reopening a saved one.
+ */
+function CardPanel({
+  card,
+  onCard,
+  onDone,
+}: {
+  card: AccessGrant;
+  onCard: (card: AccessGrant) => void;
+  onDone: () => void;
+}) {
+  const { current } = useOrg();
+  const update = useUpdateAccess();
+  const [downloading, setDownloading] = useState(false);
+  const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(
+    null,
+  );
+
+  async function download() {
+    setDownloading(true);
+    setMessage(null);
+    try {
+      const blob = await renderCardPng(card, current);
+      saveBlob(blob, `${fileSafe(`بطاقة ${card.judgeName}`)}.png`);
+    } catch (err) {
+      setMessage({ tone: "error", text: apiErrorMessage(err, "تعذّر تحميل البطاقة") });
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  async function setDuration(hours: number) {
+    setMessage(null);
+    try {
+      onCard(await update.mutateAsync({ accessId: card.id, hours }));
+      setMessage({
+        tone: "success",
+        text: "حُدّثت مدّة الصلاحية. إن كان المحكّم داخلًا الآن فليُعد الدخول بالبطاقة نفسها ليستفيد من التمديد.",
+      });
+    } catch (err) {
+      setMessage({ tone: "error", text: apiErrorMessage(err) });
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-outline-variant p-6">
+        <p className="font-headline-md text-lg text-on-surface">{card.judgeName}</p>
+        <p className="-mt-2 text-center font-body-md text-xs text-on-surface-variant">
+          {card.competitionName}
+        </p>
+        <img src={card.qrDataUrl} alt="رمز الدخول" className="h-56 w-56" />
+
+        <p className="font-label-md text-sm text-on-surface-variant">رمز التحقّق</p>
+        <p
+          dir="ltr"
+          className="tabular select-all font-headline-lg text-3xl tracking-widest text-primary"
+        >
+          {card.accessCode}
+        </p>
+        <p className="font-body-md text-xs text-on-surface-variant">
+          يُدخله المحكّم يدويًا إذا تعذّر مسح الرمز
+        </p>
+        {card.joinUrl ? (
+          <p className="text-center font-body-md text-xs leading-6 text-on-surface-variant">
+            مسح الرمز بكاميرا الهاتف يفتح واجهة التحكيم في المتصفّح مباشرة، دون
+            تثبيت أي تطبيق.
+          </p>
+        ) : null}
+
+        <div className="mt-2 w-full border-t border-outline-variant pt-2 text-center">
+          <p className="font-body-md text-xs text-on-surface-variant">
+            صالح حتى {formatExpiry(card.expiresAt)} · مرجع {card.displayCode}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="font-label-md text-sm text-on-surface-variant">
+          تغيير مدّة الصلاحية (تُحتسب من الآن)
+        </span>
+        <div className="flex gap-2">
+          {DURATIONS.map((d) => (
+            <button
+              key={d.hours}
+              type="button"
+              disabled={update.isPending}
+              onClick={() => void setDuration(d.hours)}
+              className="min-h-[40px] flex-1 rounded-full border border-outline px-3 font-label-md text-sm text-on-surface transition-colors hover:bg-surface-container disabled:opacity-50"
+            >
+              {d.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {message ? (
+        <Banner tone={message.tone} onDismiss={() => setMessage(null)}>
+          {message.text}
+        </Banner>
+      ) : (
+        <Banner tone="info">
+          البطاقة محفوظة: يمكنك فتحها من جديد من زرّ «عرض البطاقة» ما دامت
+          سارية. توليد بطاقة جديدة للمحكّم يُلغي هذه.
+        </Banner>
+      )}
+
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" icon="download" loading={downloading} onClick={download}>
+          تحميل صورة
+        </Button>
+        <Button variant="outline" icon="print" onClick={() => window.print()}>
+          طباعة
+        </Button>
+        <Button icon="check" onClick={onDone}>
+          تم
+        </Button>
+      </div>
+
+      <PrintSheet
+        judgeName={card.judgeName}
+        competitionName={card.competitionName}
+        qrDataUrl={card.qrDataUrl}
+        accessCode={card.accessCode}
+        displayCode={card.displayCode}
+        expiresAt={card.expiresAt}
+      />
+    </div>
+  );
+}
+
+/** Reopen a saved card. */
+function SavedCardModal({
+  accessId,
+  onClose,
+}: {
+  accessId: string | null;
+  onClose: () => void;
+}) {
+  const query = useAccessCard(accessId ?? undefined);
+  const [card, setCard] = useState<AccessGrant | null>(null);
+  const shown = card && card.id === accessId ? card : (query.data ?? null);
+
+  return (
+    <Modal
+      open={accessId !== null}
+      onClose={onClose}
+      title="بطاقة المحكّم"
+      className="max-w-md"
+    >
+      {query.isLoading ? (
+        <div className="flex justify-center py-16">
+          <Spinner className="h-8 w-8 text-primary" />
+        </div>
+      ) : query.isError || !shown ? (
+        <div className="flex flex-col gap-4">
+          <Banner tone="error">
+            {apiErrorMessage(query.error, "تعذّر فتح البطاقة")}
+          </Banner>
+          <div className="flex justify-end">
+            <Button onClick={onClose}>إغلاق</Button>
+          </div>
+        </div>
+      ) : (
+        <CardPanel card={shown} onCard={setCard} onDone={onClose} />
+      )}
+    </Modal>
+  );
+}
+
 /* --------------------------- access modal --------------------------------- */
 
 function AccessModal({
@@ -314,66 +493,11 @@ function AccessModal({
     <Modal
       open={judge !== null}
       onClose={reset}
-      title={result ? "بيانات الدخول المؤقّت" : `توليد حساب مؤقّت — ${judge?.fullName ?? ""}`}
+      title={result ? "بطاقة المحكّم" : `توليد بطاقة دخول — ${judge?.fullName ?? ""}`}
       className="max-w-md"
     >
       {result ? (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col items-center gap-3 rounded-xl border border-outline-variant p-6">
-            <p className="font-headline-md text-lg text-on-surface">
-              {judge?.fullName}
-            </p>
-            <img src={result.qrDataUrl} alt="رمز الدخول" className="h-56 w-56" />
-
-            <p className="font-label-md text-sm text-on-surface-variant">
-              رمز التحقّق
-            </p>
-            <p
-              dir="ltr"
-              className="font-headline-lg text-3xl tracking-widest text-primary"
-            >
-              {result.accessCode}
-            </p>
-            <p className="font-body-md text-xs text-on-surface-variant">
-              يُدخله المحكّم يدويًا إذا تعذّر مسح الرمز
-            </p>
-            {result.joinUrl ? (
-              <p className="text-center font-body-md text-xs leading-6 text-on-surface-variant">
-                مسح الرمز بكاميرا الهاتف يفتح واجهة التحكيم في المتصفّح مباشرة،
-                دون تثبيت أي تطبيق.
-              </p>
-            ) : null}
-
-            <div className="mt-2 w-full border-t border-outline-variant pt-2 text-center">
-              <p className="font-body-md text-xs text-on-surface-variant">
-                صالح حتى {formatExpiry(result.expiresAt)} · مرجع {result.displayCode}
-              </p>
-            </div>
-          </div>
-
-          <Banner tone="info">
-            رمز التحقّق ورمز QR يُعرَضان هنا مرّة واحدة فقط ولا يمكن استرجاعهما
-            لاحقًا، لكنّهما صالحان لعدّة عمليّات دخول حتّى تاريخ الانتهاء. اطبع
-            البطاقة أو سلّمها للمحكّم الآن.
-          </Banner>
-
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" icon="print" onClick={() => window.print()}>
-              طباعة
-            </Button>
-            <Button icon="check" onClick={reset}>
-              تم
-            </Button>
-          </div>
-
-          <PrintSheet
-            judgeName={judge?.fullName ?? ""}
-            qrDataUrl={result.qrDataUrl}
-            accessCode={result.accessCode}
-            displayCode={result.displayCode}
-            expiresAt={result.expiresAt}
-          />
-        </div>
+        <CardPanel card={result} onCard={setResult} onDone={reset} />
       ) : (
         <div className="flex flex-col gap-4">
           {error ? (
@@ -424,7 +548,7 @@ function AccessModal({
               إلغاء
             </Button>
             <Button icon="qr_code_2" loading={grant.isPending} onClick={submit}>
-              توليد الحساب
+              توليد البطاقة
             </Button>
           </div>
         </div>
@@ -446,6 +570,7 @@ export function JudgesPage() {
 
   const [newOpen, setNewOpen] = useState(false);
   const [accessJudge, setAccessJudge] = useState<Judge | null>(null);
+  const [cardId, setCardId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function revokeActive(judge: Judge) {
@@ -569,12 +694,21 @@ export function JudgesPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-2">
+                          {hasActive ? (
+                            <Button
+                              variant="primary"
+                              icon="badge"
+                              onClick={() => setCardId(judge.accessSessions[0].id)}
+                            >
+                              عرض البطاقة
+                            </Button>
+                          ) : null}
                           <Button
-                            variant="primary"
+                            variant={hasActive ? "outline" : "primary"}
                             icon="qr_code_2"
                             onClick={() => setAccessJudge(judge)}
                           >
-                            توليد حساب مؤقّت
+                            {hasActive ? "بطاقة جديدة" : "توليد بطاقة دخول"}
                           </Button>
                           {hasActive ? (
                             <Button
@@ -583,7 +717,7 @@ export function JudgesPage() {
                               loading={revoke.isPending}
                               onClick={() => revokeActive(judge)}
                             >
-                              إلغاء الجلسة
+                              إلغاء البطاقة
                             </Button>
                           ) : null}
                           <Button
@@ -606,6 +740,7 @@ export function JudgesPage() {
 
       <NewJudgeModal open={newOpen} onClose={() => setNewOpen(false)} />
       <AccessModal judge={accessJudge} onClose={() => setAccessJudge(null)} />
+      <SavedCardModal accessId={cardId} onClose={() => setCardId(null)} />
     </div>
   );
 }
