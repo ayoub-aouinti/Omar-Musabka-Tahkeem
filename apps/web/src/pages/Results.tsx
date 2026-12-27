@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { exportResultsXlsx } from "../lib/exportResults";
 import { toDisplayDigits } from "@tahkeem/shared";
 import { useCandidateReport, useCompetition, useResults } from "../hooks";
 import { useSelectedCompetition } from "../lib/competitionContext";
 import { useOrg } from "../lib/orgContext";
-import { apiErrorMessage } from "../lib/api";
+import { api, apiErrorMessage } from "../lib/api";
+import { printReports } from "../lib/printReports";
 import { GENDER_LABELS } from "../lib/labels";
 import {
   Button,
@@ -218,51 +218,24 @@ function CandidateReportDrawer({
   );
 }
 
-/** Portals the printable card to <body>, prints it once loaded, then reports back. */
-function CandidateReportPrint({
-  candidateId,
-  onDone,
-}: {
-  candidateId: string;
-  onDone: () => void;
-}) {
-  const { data } = useCandidateReport(candidateId);
-  const { current } = useOrg();
-  const printed = useRef(false);
-
-  useEffect(() => {
-    if (!data || printed.current) return;
-    printed.current = true;
-    window.addEventListener("afterprint", onDone, { once: true });
-    const id = window.setTimeout(() => window.print(), 50);
-    return () => window.clearTimeout(id);
-  }, [data, onDone]);
-
-  if (!data) return null;
-
-  return createPortal(
-    <div className="print-only" dir="rtl">
-      <div style={{ textAlign: "center", fontFamily: "Amiri, serif", color: "#1b1c1c" }}>
-        {current?.logo ? (
-          <img
-            src={current.logo}
-            alt=""
-            style={{ width: "20mm", height: "20mm", objectFit: "contain" }}
-          />
-        ) : null}
-        <p style={{ fontSize: "11pt", margin: "2mm 0 0" }}>
-          {[current?.name, current?.location].filter(Boolean).join(" — ")}
-        </p>
-        <p style={{ fontSize: "13pt", fontWeight: 700, margin: "1mm 0 6mm" }}>
-          {data.competition.name}
-        </p>
-      </div>
-      <div style={{ fontFamily: "'Work Sans', sans-serif" }}>
-        <CandidateReportBody report={data} />
-      </div>
-    </div>,
-    document.body,
-  );
+/** Fetch several candidates' reports, a few at a time, keeping their order. */
+async function fetchReports(
+  ids: string[],
+  onProgress: (done: number) => void,
+): Promise<CandidateReport[]> {
+  const reports = new Array<CandidateReport>(ids.length);
+  let next = 0;
+  let done = 0;
+  async function worker() {
+    while (next < ids.length) {
+      const index = next++;
+      const res = await api.get<CandidateReport>(`/judging/results/${ids[index]}`);
+      reports[index] = res.data;
+      onProgress(++done);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(5, ids.length) }, worker));
+  return reports;
 }
 
 export function ResultsPage() {
@@ -271,7 +244,9 @@ export function ResultsPage() {
   const [categoryId, setCategoryId] = useState("");
   const results = useResults(selectedId ?? undefined, categoryId);
   const [viewId, setViewId] = useState<string | null>(null);
-  const [printId, setPrintId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  /** `null` when idle; otherwise how many reports are loaded out of how many. */
+  const [printing, setPrinting] = useState<{ done: number; total: number } | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("score");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const { current } = useOrg();
@@ -318,6 +293,50 @@ export function ResultsPage() {
     } else {
       setSortKey(key);
       setSortDir(key === "score" ? "desc" : "asc");
+    }
+  }
+
+  /** Only what is on screen counts: a filter change never prints hidden rows. */
+  const selectedIds = useMemo(
+    () => ranked.filter((r) => selected.has(r.candidate.id)).map((r) => r.candidate.id),
+    [ranked, selected],
+  );
+  const allSelected = ranked.length > 0 && selectedIds.length === ranked.length;
+
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = selectedIds.length > 0 && !allSelected;
+    }
+  }, [selectedIds.length, allSelected]);
+
+  function toggleOne(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected(allSelected ? new Set() : new Set(ranked.map((r) => r.candidate.id)));
+  }
+
+  /** One A4 page per result, in the order shown in the table. */
+  async function print(ids: string[]) {
+    if (ids.length === 0 || printing) return;
+    setExportError(null);
+    setPrinting({ done: 0, total: ids.length });
+    try {
+      const reports = await fetchReports(ids, (done) =>
+        setPrinting({ done, total: ids.length }),
+      );
+      await printReports(reports, current);
+    } catch (err) {
+      setExportError(apiErrorMessage(err, "تعذّرت الطباعة"));
+    } finally {
+      setPrinting(null);
     }
   }
 
@@ -370,6 +389,18 @@ export function ResultsPage() {
           </Select>
           <Button
             variant="outline"
+            icon="print"
+            disabled={selectedIds.length === 0 || printing !== null}
+            onClick={() => void print(selectedIds)}
+          >
+            {printing && printing.total > 1
+              ? `جارٍ التحضير… ${toDisplayDigits(printing.done)} / ${toDisplayDigits(printing.total)}`
+              : selectedIds.length > 0
+                ? `طباعة المحدّد (${toDisplayDigits(selectedIds.length)})`
+                : "طباعة المحدّد"}
+          </Button>
+          <Button
+            variant="outline"
             icon="download"
             disabled={ranked.length === 0 || exporting}
             onClick={exportToExcel}
@@ -386,6 +417,9 @@ export function ResultsPage() {
       {ranked.length > 0 ? (
         <p className="-mt-2 font-body-md text-sm text-on-surface-variant">
           الإجمالي: {toDisplayDigits(ranked.length)} مشارك
+          {selectedIds.length > 0
+            ? ` — المحدّد للطباعة: ${toDisplayDigits(selectedIds.length)} (كل نتيجة في صفحة)`
+            : " — حدّد النتائج من المربّعات لطباعتها دفعة واحدة، كل نتيجة في صفحة."}
         </p>
       ) : null}
 
@@ -412,6 +446,17 @@ export function ResultsPage() {
             <table className="w-full border-collapse">
               <thead>
                 <tr className="border-b border-outline-variant text-start font-label-md text-xs text-on-surface-variant">
+                  <th className="w-10 px-4 py-3">
+                    <input
+                      ref={selectAllRef}
+                      type="checkbox"
+                      aria-label="تحديد كل النتائج المعروضة"
+                      title="تحديد الكل"
+                      checked={allSelected}
+                      onChange={toggleAll}
+                      className="h-4 w-4 cursor-pointer accent-primary"
+                    />
+                  </th>
                   <th className="px-4 py-3 text-start font-medium">الترتيب</th>
                   <SortableTh
                     label="المشارك"
@@ -456,6 +501,15 @@ export function ResultsPage() {
                       isMedal ? "row-active" : "",
                     ].join(" ")}
                   >
+                    <td className="px-4 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`تحديد نتيجة ${row.candidate.fullName}`}
+                        checked={selected.has(row.candidate.id)}
+                        onChange={() => toggleOne(row.candidate.id)}
+                        className="h-4 w-4 cursor-pointer accent-primary"
+                      />
+                    </td>
                     <td className="px-4 py-3">
                       <span className="inline-flex items-center gap-1 font-headline-md text-lg text-on-surface">
                         {isMedal ? (
@@ -505,8 +559,8 @@ export function ResultsPage() {
                         <Button
                           variant="ghost"
                           icon="print"
-                          disabled={printId === row.candidate.id}
-                          onClick={() => setPrintId(row.candidate.id)}
+                          disabled={printing !== null}
+                          onClick={() => void print([row.candidate.id])}
                         >
                           طباعة
                         </Button>
@@ -522,12 +576,6 @@ export function ResultsPage() {
       </Card>
 
       <CandidateReportDrawer candidateId={viewId} onClose={() => setViewId(null)} />
-      {printId ? (
-        <CandidateReportPrint
-          candidateId={printId}
-          onDone={() => setPrintId(null)}
-        />
-      ) : null}
     </div>
   );
 }
