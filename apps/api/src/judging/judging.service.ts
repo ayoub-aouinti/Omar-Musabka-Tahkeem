@@ -440,6 +440,90 @@ export class JudgingService {
     return { sessionId: session.id, finalized: dto.finalize, score };
   }
 
+  /**
+   * The organiser corrects one general-criterion mark of a submitted result
+   * (a typing slip by the judge). The hifz part is left exactly as submitted;
+   * only the criteria total and the grand total are recomputed.
+   */
+  async correctCriterion(
+    candidateId: string,
+    criterionId: string,
+    value: number,
+    judgeId?: string,
+  ) {
+    const candidate = await this.prisma.candidate.findUnique({
+      where: { id: candidateId },
+      include: { category: true },
+    });
+    if (!candidate) throw new NotFoundException("المتسابق غير موجود");
+
+    const sessions = await this.prisma.judgingSession.findMany({
+      where: {
+        candidateId,
+        status: JudgingStatus.SUBMITTED,
+        ...(judgeId ? { judgeId } : {}),
+      },
+      include: { criterionScores: true },
+    });
+    if (sessions.length === 0) {
+      throw new BadRequestException("لا توجد نتيجة معتمدة لهذا المشارك");
+    }
+    if (sessions.length > 1) {
+      throw new BadRequestException(
+        "لهذا المشارك أكثر من محكّم، فيجب تحديد المحكّم المعنيّ بالتصحيح",
+      );
+    }
+    const session = sessions[0];
+
+    const scoring = await this.competitions.getScoringConfig(
+      candidate.competitionId,
+      candidate.category.hizbCount,
+    );
+    const criterion = scoring.directCriteria.find((c) => c.id === criterionId);
+    if (!criterion) throw new BadRequestException("معيار غير معروف");
+    if (value > criterion.maxPoints) {
+      throw new BadRequestException(
+        `درجة «${criterion.labelAr}» يجب أن تكون بين 0 و ${criterion.maxPoints}`,
+      );
+    }
+
+    const previous =
+      session.criterionScores.find((c) => c.criterionId === criterionId)?.value ??
+      null;
+    const directTotal = round2(
+      session.criterionScores
+        .filter((c) => c.criterionId !== criterionId)
+        .reduce((sum, c) => sum + c.value, value),
+    );
+    const totalScore = round2((session.hifzScore ?? 0) + directTotal);
+
+    await this.prisma.$transaction([
+      this.prisma.criterionScore.upsert({
+        where: {
+          judgingSessionId_criterionId: {
+            judgingSessionId: session.id,
+            criterionId,
+          },
+        },
+        update: { value },
+        create: { judgingSessionId: session.id, criterionId, value },
+      }),
+      this.prisma.judgingSession.update({
+        where: { id: session.id },
+        data: { directTotal, totalScore },
+      }),
+    ]);
+
+    return {
+      sessionId: session.id,
+      criterion: { id: criterion.id, labelAr: criterion.labelAr },
+      previous,
+      value,
+      directTotal,
+      totalScore,
+    };
+  }
+
   /** Live preview of the score as the judge taps, without persisting anything. */
   async preview(competitionId: string, questionCount: number, dto: SubmitScoresDto) {
     const scoring = await this.competitions.getScoringConfig(competitionId);

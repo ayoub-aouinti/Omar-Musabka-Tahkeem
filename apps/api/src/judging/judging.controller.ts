@@ -14,7 +14,7 @@ import { UserRole } from "@prisma/client";
 import { AccessService } from "../access/access.service";
 import type { AuthUser } from "../common/auth.types";
 import { CurrentUser, Roles } from "../common/decorators";
-import { SetAbsenceDto, SubmitScoresDto } from "./dto";
+import { CorrectCriterionDto, SetAbsenceDto, SubmitScoresDto } from "./dto";
 import { JudgingService } from "./judging.service";
 
 @ApiTags("judging")
@@ -91,6 +91,24 @@ export class JudgingController {
   ) {
     await this.access.assertCandidate(user, candidateId);
     return this.judging.setAbsence(candidateId, dto.absent);
+  }
+
+  @Roles(UserRole.ADMIN)
+  @Put("results/:candidateId/criteria/:criterionId")
+  @ApiOperation({ summary: "الإدارة تصحّح درجة معيار عامّ في نتيجة معتمدة" })
+  async correctCriterion(
+    @CurrentUser() user: AuthUser,
+    @Param("candidateId") candidateId: string,
+    @Param("criterionId") criterionId: string,
+    @Body() dto: CorrectCriterionDto,
+  ) {
+    await this.access.assertCandidate(user, candidateId);
+    return this.judging.correctCriterion(
+      candidateId,
+      criterionId,
+      dto.value,
+      dto.judgeId,
+    );
   }
 
   @Post("submit")

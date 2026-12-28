@@ -72,6 +72,13 @@ export class SubmitScoresDto {
   finalize!: boolean;
 }
 
+/** The organiser corrects one general-criterion mark of a submitted result. */
+export class CorrectCriterionDto {
+  @Type(() => Number) @IsNumber() @Min(0) value!: number;
+  /** Needed only when several judges submitted a result for the candidate. */
+  @IsOptional() @IsString() judgeId?: string;
+}
+
 /** The organiser marks a candidate absent, or reopens them. */
 export class SetAbsenceDto {
   @IsBoolean() absent!: boolean;
