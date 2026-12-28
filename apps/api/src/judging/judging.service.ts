@@ -18,6 +18,46 @@ import { PrismaService } from "../prisma/prisma.service";
 import { QuestionsService } from "../questions/questions.service";
 import type { SubmitScoresDto } from "./dto";
 
+type ErrorMark = {
+  verseId: number;
+  wordIndex: number;
+  word: string;
+  kind: "talathum" | "tanbih" | "fath";
+};
+
+/** Stored JSON → marks, tolerating anything malformed. */
+function readMarks(value: unknown): ErrorMark[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (m): m is ErrorMark =>
+      typeof m === "object" &&
+      m !== null &&
+      typeof (m as ErrorMark).verseId === "number" &&
+      typeof (m as ErrorMark).wordIndex === "number" &&
+      typeof (m as ErrorMark).word === "string" &&
+      ["talathum", "tanbih", "fath"].includes((m as ErrorMark).kind),
+  );
+}
+
+/**
+ * The tallies are authoritative: never keep more pinned errors of a kind than
+ * were counted (a counter lowered from a client that does not know the marks).
+ */
+function fitMarks(
+  marks: ErrorMark[],
+  counts: Record<ErrorMark["kind"], number>,
+): ErrorMark[] {
+  const left = { ...counts };
+  return marks
+    .filter((m) => left[m.kind]-- > 0)
+    .map((m) => ({
+      verseId: m.verseId,
+      wordIndex: m.wordIndex,
+      word: m.word,
+      kind: m.kind,
+    }));
+}
+
 const ABSENT_MESSAGE =
   "هذا المشارك مسجَّل غائبًا. تغيير ذلك من صلاحيات إدارة المسابقة.";
 
@@ -331,6 +371,10 @@ export class JudgingService {
             },
             scoring.autoCancelFathThreshold,
           );
+        const marks = fitMarks(
+          q.marks ?? readMarks(storedById.get(q.questionId)?.marks),
+          { talathum: q.talathumCount, tanbih: q.tanbihCount, fath: q.fathCount },
+        );
         await tx.questionResult.upsert({
           where: {
             judgingSessionId_questionId: {
@@ -344,6 +388,7 @@ export class JudgingService {
             fathCount: q.fathCount,
             cancelled,
             confirmed,
+            marks,
           },
           create: {
             judgingSessionId: session.id,
@@ -353,6 +398,7 @@ export class JudgingService {
             fathCount: q.fathCount,
             cancelled,
             confirmed,
+            marks,
           },
         });
       }
@@ -578,6 +624,24 @@ export class JudgingService {
     );
     const labelByQuestion = new Map(passages.map((p) => [p.question.id, p.label]));
 
+    // Errors the judges pinned to words, with the verse each one sits in.
+    const pinned = sessions.flatMap((session) =>
+      session.questionResults.flatMap((result) =>
+        readMarks(result.marks).map((mark) => ({
+          ...mark,
+          questionId: result.questionId,
+          judge: session.judge,
+        })),
+      ),
+    );
+    const markVerses = pinned.length
+      ? await this.prisma.quranVerse.findMany({
+          where: { id: { in: [...new Set(pinned.map((m) => m.verseId))] } },
+          select: { id: true, suraNameAr: true, ayaNumber: true },
+        })
+      : [];
+    const verseById = new Map(markVerses.map((v) => [v.id, v]));
+
     const questionRows = questions.map((question) => {
       const scores = sessions
         .map((session) => {
@@ -601,6 +665,18 @@ export class JudgingService {
       return {
         id: question.id,
         label: labelByQuestion.get(question.id) ?? "",
+        marks: pinned
+          .filter((m) => m.questionId === question.id)
+          .sort((a, b) => a.verseId - b.verseId || a.wordIndex - b.wordIndex)
+          .map((m) => ({
+            kind: m.kind,
+            word: m.word,
+            verseId: m.verseId,
+            wordIndex: m.wordIndex,
+            suraNameAr: verseById.get(m.verseId)?.suraNameAr.trim() ?? "",
+            ayaNumber: verseById.get(m.verseId)?.ayaNumber ?? null,
+            judge: m.judge,
+          })),
         maxScore: pointsPerQuestion,
         averageScore: scores.length
           ? round2(scores.reduce((a, b) => a + b, 0) / scores.length)

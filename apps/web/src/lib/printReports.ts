@@ -1,6 +1,6 @@
 import { GENDER_LABELS } from "./labels";
 import { resolveTheme } from "./theme";
-import type { CandidateReport, Organization } from "../types";
+import type { CandidateReport, CandidateReportMark, Organization } from "../types";
 
 type Org = Pick<Organization, "name" | "logo" | "theme" | "location"> | null;
 
@@ -74,8 +74,26 @@ tfoot td { font-weight: 700; background: #eef0f6; }
 .final .on20 small { display: block; font-size: 8pt; opacity: 0.85; }
 .final .on20 b { font-size: 17pt; }
 .pending { color: #5f6368; font-size: 9.5pt; }
+.marks { margin: 1mm 0 0; font-size: 8.5pt; color: #44474e; line-height: 1.7; }
+.marks b { font-weight: 600; }
+.marks .talathum { color: #1d4ed8; } .marks .tanbih { color: #b45309; } .marks .fath { color: #b3261e; }
 .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
 `;
+}
+
+const MARK_NAMES = { talathum: "تلعثم", tanbih: "تنبيه", fath: "فتح" } as const;
+
+/** The errors pinned to words of one question, as a compact line under it. */
+function marks(list: CandidateReportMark[] | undefined, showJudge: boolean): string {
+  if (!list?.length) return "";
+  return `<p class="marks">${list
+    .map(
+      (m) =>
+        `<b class="${m.kind}">${MARK_NAMES[m.kind]}</b>: «${esc(m.word)}» (${esc(m.suraNameAr)}${
+          m.ayaNumber != null ? ` ${m.ayaNumber}` : ""
+        })${showJudge ? ` — ${esc(m.judge.fullName)}` : ""}`,
+    )
+    .join(" · ")}</p>`;
 }
 
 function sheet(report: CandidateReport, organization: Org): string {
@@ -134,7 +152,7 @@ function sheet(report: CandidateReport, organization: Org): string {
       ${report.questions
         .map(
           (q, i) =>
-            `<tr><td class="n">${i + 1}</td><td>${esc(q.label)}</td><td class="s">${score(q.averageScore, q.maxScore)}</td></tr>`,
+            `<tr><td class="n">${i + 1}</td><td>${esc(q.label)}${marks(q.marks, report.judgeCount > 1)}</td><td class="s">${score(q.averageScore, q.maxScore)}</td></tr>`,
         )
         .join("")}
     </tbody>

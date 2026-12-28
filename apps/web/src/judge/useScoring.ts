@@ -7,12 +7,13 @@ import {
   type CompetitionScore,
   type QuestionTally,
 } from "@tahkeem/shared";
-import type { OpenSessionResponse, SubmitBody } from "./types";
+import type { ErrorMark, OpenSessionResponse, SubmitBody } from "./types";
 
 export type TallyKey = "talathum" | "tanbih" | "fath";
 
 type TallyMap = Record<string, QuestionTally>;
 type CriterionMap = Record<string, number>;
+type MarkMap = Record<string, ErrorMark[]>;
 
 export interface ScoringState {
   tallies: TallyMap;
@@ -29,6 +30,12 @@ export interface ScoringState {
   autoCancelAlert: string | null;
   dismissAutoCancelAlert: () => void;
   setCount: (questionId: string, key: TallyKey, value: number) => void;
+  /** Errors pinned to words, per question. Each is also counted in the tally. */
+  marksFor: (questionId: string) => ErrorMark[];
+  /** Pin an error to a word: records the place and adds one to its counter. */
+  addMark: (questionId: string, mark: ErrorMark) => void;
+  /** Unpin the `index`-th error of the question and take one off its counter. */
+  removeMark: (questionId: string, index: number) => void;
   setCancelled: (questionId: string, cancelled: boolean) => void;
   setCriterion: (criterionId: string, value: number) => void;
   setNotes: (notes: string) => void;
@@ -62,6 +69,16 @@ function initTallies(data: OpenSessionResponse): TallyMap {
   return map;
 }
 
+function initMarks(data: OpenSessionResponse): MarkMap {
+  const map: MarkMap = {};
+  for (const r of data.session.questionResults) {
+    if (r.marks?.length) map[r.questionId] = r.marks;
+  }
+  return map;
+}
+
+const NO_MARKS: ErrorMark[] = [];
+
 function initCriteria(data: OpenSessionResponse): CriterionMap {
   const map: CriterionMap = {};
   for (const s of data.session.criterionScores) {
@@ -80,6 +97,7 @@ export function useScoring(data: OpenSessionResponse): ScoringState {
   const [criteria, setCriteria] = useState<CriterionMap>(() =>
     initCriteria(data),
   );
+  const [marks, setMarks] = useState<MarkMap>(() => initMarks(data));
   const [notes, setNotes] = useState<string>(data.session.notes ?? "");
   const [autoCancelAlert, setAutoCancelAlert] = useState<string | null>(null);
 
@@ -100,11 +118,11 @@ export function useScoring(data: OpenSessionResponse): ScoringState {
     [tallies],
   );
 
-  const setCount = useCallback(
-    (questionId: string, key: TallyKey, value: number) => {
+  const changeCount = useCallback(
+    (questionId: string, key: TallyKey, compute: (current: number) => number) => {
       setTallies((prev) => {
         const current = prev[questionId] ?? emptyTally();
-        const nextValue = Math.max(0, value);
+        const nextValue = Math.max(0, compute(current[key]));
         const next: QuestionTally = { ...current, [key]: nextValue };
         const threshold = data.scoring.autoCancelFathThreshold;
         // Order-aware: judges tap one counter at a time, so `current` (the
@@ -119,6 +137,41 @@ export function useScoring(data: OpenSessionResponse): ScoringState {
       });
     },
     [data.scoring.autoCancelFathThreshold],
+  );
+
+  const setCount = useCallback(
+    (questionId: string, key: TallyKey, value: number) =>
+      changeCount(questionId, key, () => value),
+    [changeCount],
+  );
+
+  const marksFor = useCallback(
+    (questionId: string) => marks[questionId] ?? NO_MARKS,
+    [marks],
+  );
+
+  const addMark = useCallback(
+    (questionId: string, mark: ErrorMark) => {
+      setMarks((prev) => ({
+        ...prev,
+        [questionId]: [...(prev[questionId] ?? []), mark],
+      }));
+      changeCount(questionId, mark.kind, (count) => count + 1);
+    },
+    [changeCount],
+  );
+
+  const removeMark = useCallback(
+    (questionId: string, index: number) => {
+      const mark = (marks[questionId] ?? [])[index];
+      if (!mark) return;
+      setMarks((prev) => ({
+        ...prev,
+        [questionId]: (prev[questionId] ?? []).filter((_, i) => i !== index),
+      }));
+      changeCount(questionId, mark.kind, (count) => count - 1);
+    },
+    [marks, changeCount],
   );
 
   const setCancelled = useCallback((questionId: string, cancelled: boolean) => {
@@ -191,13 +244,14 @@ export function useScoring(data: OpenSessionResponse): ScoringState {
             fathCount: t.fath,
             cancelled: t.cancelled,
             confirmed: confirm,
+            marks: marks[questionId] ?? [],
           },
         ],
         criterionScores: [],
         finalize: false,
       };
     },
-    [tallies],
+    [tallies, marks],
   );
 
   // The final step carries the عامّة criteria and notes. The server already holds
@@ -231,6 +285,9 @@ export function useScoring(data: OpenSessionResponse): ScoringState {
     autoCancelAlert,
     dismissAutoCancelAlert,
     setCount,
+    marksFor,
+    addMark,
+    removeMark,
     setCancelled,
     setCriterion,
     setNotes,

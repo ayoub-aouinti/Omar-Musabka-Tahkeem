@@ -6,6 +6,7 @@ import { useSelectedCompetition } from "../lib/competitionContext";
 import { useOrg } from "../lib/orgContext";
 import { api, apiErrorMessage } from "../lib/api";
 import { printReports } from "../lib/printReports";
+import { MARK_DOT, MARK_LABELS } from "../components/MushafPage";
 import { GENDER_LABELS } from "../lib/labels";
 import {
   Button,
@@ -125,6 +126,29 @@ function CandidateReportBody({ report }: { report: CandidateReport }) {
                 <tr key={q.id} className="border-t border-outline-variant/60">
                   <td className="px-3 py-2 font-arabic-body text-on-surface">
                     {toDisplayDigits(i + 1)}. {q.label}
+                    {q.marks?.length ? (
+                      <ul className="mt-1.5 flex flex-col gap-1">
+                        {q.marks.map((m, k) => (
+                          <li
+                            key={k}
+                            className="flex flex-wrap items-center gap-x-1.5 font-body-md text-xs text-on-surface-variant"
+                          >
+                            <span className={`h-2 w-2 shrink-0 rounded-full ${MARK_DOT[m.kind]}`} aria-hidden />
+                            <span className="font-medium text-on-surface">
+                              {MARK_LABELS[m.kind]}
+                            </span>
+                            <span className="font-mushaf text-base leading-none text-on-surface">
+                              {m.word}
+                            </span>
+                            <span>
+                              ({m.suraNameAr}
+                              {m.ayaNumber != null ? ` ${toDisplayDigits(m.ayaNumber)}` : ""})
+                            </span>
+                            {report.judgeCount > 1 ? <span>— {m.judge.fullName}</span> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </td>
                   <td className="px-3 py-2 text-on-surface" dir="ltr">
                     {q.averageScore === null

@@ -65,6 +65,16 @@ export interface QuestionResultRecord {
   cancelled: boolean;
   /** اعتماد تقييم السؤال locked this in; a draft row is false. */
   confirmed: boolean;
+  /** Errors pinned to words of the passage (absent on older records). */
+  marks?: ErrorMark[];
+}
+
+/** An error pinned to the `wordIndex`-th word of verse `verseId`. */
+export interface ErrorMark {
+  verseId: number;
+  wordIndex: number;
+  word: string;
+  kind: "talathum" | "tanbih" | "fath";
 }
 
 export interface CriterionScoreRecord {
@@ -169,6 +179,7 @@ export interface SubmitQuestion {
   cancelled: boolean;
   /** true = اعتماد تقييم السؤال, false = حفظ كمسودّة. */
   confirmed?: boolean;
+  marks?: ErrorMark[];
 }
 
 export interface SubmitBody {

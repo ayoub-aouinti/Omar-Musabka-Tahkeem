@@ -506,9 +506,22 @@ export interface ResultRow {
   finalScoreOn20: number;
 }
 
+/** An error a judge pinned to a word of the passage. */
+export interface CandidateReportMark {
+  kind: "talathum" | "tanbih" | "fath";
+  word: string;
+  verseId: number;
+  wordIndex: number;
+  suraNameAr: string;
+  ayaNumber: number | null;
+  judge: { id: string; fullName: string };
+}
+
 export interface CandidateReportQuestion {
   id: string;
   label: string;
+  /** Absent on reports served by an older API. */
+  marks?: CandidateReportMark[];
   maxScore: number;
   averageScore: number | null;
 }

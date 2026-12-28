@@ -7,7 +7,12 @@ import {
   type PenaltyWeights,
 } from "@tahkeem/shared";
 import { apiErrorMessage } from "../lib/api";
-import { MushafPage } from "../components/MushafPage";
+import {
+  MARK_DOT,
+  MARK_LABELS,
+  MushafPage,
+  type WordTap,
+} from "../components/MushafPage";
 import {
   Banner,
   Button,
@@ -21,7 +26,7 @@ import type { PassageVerse } from "../types";
 import { useOpenSession, useSubmitSession } from "./api";
 import { formatClock, formatDeduction, formatScore, useElapsed } from "./format";
 import { useScoring, type ScoringState, type TallyKey } from "./useScoring";
-import type { DirectCriterion, OpenSessionResponse } from "./types";
+import type { DirectCriterion, ErrorMark, OpenSessionResponse } from "./types";
 
 const FOCUS =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
@@ -88,6 +93,8 @@ function JudgeSession({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** The word whose error menu is open. */
+  const [picked, setPicked] = useState<WordTap | null>(null);
 
   const readOnly = data.session.status === "SUBMITTED";
   const questions = data.questions;
@@ -121,7 +128,10 @@ function JudgeSession({
     return () => window.removeEventListener("keydown", handler);
   }, [sheetOpen]);
 
+  const currentMarks = passage ? scoring.marksFor(passage.question.id) : [];
+
   const goTo = useCallback((index: number) => {
+    setPicked(null);
     setCurrent(index);
     setSaveError(null);
   }, []);
@@ -299,7 +309,40 @@ function JudgeSession({
               <MushafPage
                 verses={passage.page.verses as unknown as PassageVerse[]}
                 pages={passage.page.pages}
+                marks={currentMarks}
+                activeWord={picked}
+                onWordTap={readOnly ? undefined : setPicked}
               />
+              <p className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-body-md text-xs text-on-surface-variant">
+                {readOnly ? null : (
+                  <span>اضغط على الكلمة التي وقع فيها الخطأ لتسجيله في موضعه.</span>
+                )}
+                {PENALTY_ROWS.map((row) => (
+                  <span key={row.key} className="inline-flex items-center gap-1.5">
+                    <span className={`h-2.5 w-2.5 rounded-full ${MARK_DOT[row.key]}`} aria-hidden />
+                    {row.label}
+                  </span>
+                ))}
+              </p>
+              {picked ? (
+                <WordMenu
+                  tap={picked}
+                  weights={data.scoring.weights}
+                  cancelled={currentTally.cancelled}
+                  marks={currentMarks}
+                  onPick={(kind) => {
+                    scoring.addMark(passage.question.id, {
+                      verseId: picked.verseId,
+                      wordIndex: picked.wordIndex,
+                      word: picked.word,
+                      kind,
+                    });
+                    setPicked(null);
+                  }}
+                  onRemove={(index) => scoring.removeMark(passage.question.id, index)}
+                  onClose={() => setPicked(null)}
+                />
+              ) : null}
             </>
           ) : (
             <p className="py-12 text-center font-body-md text-sm text-on-surface-variant">
@@ -353,6 +396,10 @@ function JudgeSession({
                 questionLabel={questionLabel}
                 weights={data.scoring.weights}
                 tally={currentTally}
+                marks={currentMarks}
+                onRemoveMark={(index) =>
+                  scoring.removeMark(passage.question.id, index)
+                }
                 hifz={questionHifz}
                 readOnly={readOnly}
                 busy={busy}
@@ -466,6 +513,8 @@ function QuestionPanel(props: {
   questionLabel: string;
   weights: PenaltyWeights;
   tally: { talathum: number; tanbih: number; fath: number; cancelled: boolean };
+  marks: ErrorMark[];
+  onRemoveMark: (index: number) => void;
   hifz: {
     pointsPerQuestion: number;
     talathumPenalty: number;
@@ -531,6 +580,8 @@ function QuestionPanel(props: {
               <Stepper
                 label={row.label}
                 value={count}
+                // Errors pinned to a word are removed from the word, not here.
+                min={props.marks.filter((m) => m.kind === row.key).length}
                 disabled={readOnly || tally.cancelled}
                 onChange={(v) => props.onCount(row.key, v)}
               />
@@ -557,6 +608,42 @@ function QuestionPanel(props: {
           />
         </label>
       </div>
+
+      {props.marks.length > 0 ? (
+        <div className="rounded-xl border border-outline-variant p-3">
+          <p className="mb-2 font-body-md text-xs text-on-surface-variant">
+            الأخطاء المسجَّلة في مواضعها ({toDisplayDigits(props.marks.length)})
+          </p>
+          <ul className="flex flex-wrap gap-2">
+            {props.marks.map((mark, index) => (
+              <li
+                key={`${mark.verseId}-${mark.wordIndex}-${index}`}
+                className="inline-flex items-center gap-1.5 rounded-pill border border-outline-variant bg-surface-container-lowest py-1 pe-1 ps-3"
+              >
+                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${MARK_DOT[mark.kind]}`} aria-hidden />
+                <span className="font-body-md text-xs text-on-surface-variant">
+                  {MARK_LABELS[mark.kind]}
+                </span>
+                <span className="font-mushaf text-lg leading-none text-on-surface">
+                  {mark.word}
+                </span>
+                {readOnly ? (
+                  <span className="w-2" />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => props.onRemoveMark(index)}
+                    aria-label={`حذف ${MARK_LABELS[mark.kind]} عن كلمة ${mark.word}`}
+                    className={`flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container hover:text-error ${FOCUS}`}
+                  >
+                    <Icon name="close" className="text-[18px]" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <dl className="rounded-xl bg-surface-container p-3 font-body-md text-sm">
         <BreakdownLine label="إلغاء" value={formatDeduction(hifz.cancelledPenalty)} />
@@ -810,14 +897,137 @@ function CriterionRow({
 
 // ─────────────────────────── small parts ───────────────────────────
 
+/**
+ * The menu that opens on a tapped word: pick the error to pin to it, or take
+ * off one already pinned there. Anchored to the word, kept inside the screen.
+ */
+function WordMenu({
+  tap,
+  weights,
+  cancelled,
+  marks,
+  onPick,
+  onRemove,
+  onClose,
+}: {
+  tap: WordTap;
+  weights: PenaltyWeights;
+  cancelled: boolean;
+  marks: ErrorMark[];
+  onPick: (kind: TallyKey) => void;
+  onRemove: (index: number) => void;
+  onClose: () => void;
+}) {
+  const WIDTH = 248;
+  const here = marks
+    .map((mark, index) => ({ mark, index }))
+    .filter(
+      ({ mark }) => mark.verseId === tap.verseId && mark.wordIndex === tap.wordIndex,
+    );
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    // The menu is pinned to where the word was; once the page moves, drop it.
+    // A few pixels of drift (a finger still settling) must not dismiss it.
+    const openedAt = window.scrollY;
+    const onScroll = () => {
+      if (Math.abs(window.scrollY - openedAt) > 32) onClose();
+    };
+    const onResize = () => onClose();
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [onClose]);
+
+  const height = 196 + here.length * 44;
+  const left = Math.min(
+    Math.max(8, tap.rect.left + tap.rect.width / 2 - WIDTH / 2),
+    window.innerWidth - WIDTH - 8,
+  );
+  const below = tap.rect.bottom + 8;
+  const top =
+    below + height > window.innerHeight
+      ? Math.max(8, tap.rect.top - height - 8)
+      : below;
+
+  return (
+    <>
+      <div className="fixed inset-0 z-[60]" onClick={onClose} aria-hidden />
+      <div
+        role="dialog"
+        aria-label={`تسجيل خطأ على كلمة ${tap.word}`}
+        dir="rtl"
+        style={{ top, left, width: WIDTH }}
+        className="fixed z-[61] overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest shadow-xl"
+      >
+        <p className="border-b border-outline-variant bg-surface-container px-3 py-2 text-center font-mushaf text-2xl leading-relaxed text-on-surface">
+          {tap.word}
+        </p>
+        {cancelled ? (
+          <p className="p-3 font-body-md text-sm leading-6 text-on-surface-variant">
+            هذا السؤال ملغى، فلا تُسجَّل عليه أخطاء. ألغِ «ملغى» أولًا.
+          </p>
+        ) : (
+          <ul>
+            {PENALTY_ROWS.map((row) => (
+              <li key={row.key}>
+                <button
+                  type="button"
+                  autoFocus={row.key === "talathum"}
+                  onClick={() => onPick(row.key)}
+                  className={`flex min-h-[48px] w-full items-center gap-3 px-3 text-start hover:bg-surface-container ${FOCUS}`}
+                >
+                  <span className={`h-3 w-3 shrink-0 rounded-full ${MARK_DOT[row.key]}`} aria-hidden />
+                  <span className="flex-1 font-body-md text-base font-semibold text-on-surface">
+                    {row.label}
+                  </span>
+                  <span className="font-body-md text-xs tabular-nums text-on-surface-variant">
+                    {formatDeduction(weights[row.weightKey])}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {here.length > 0 ? (
+          <ul className="border-t border-outline-variant">
+            {here.map(({ mark, index }) => (
+              <li key={index}>
+                <button
+                  type="button"
+                  onClick={() => onRemove(index)}
+                  className={`flex min-h-[44px] w-full items-center gap-3 px-3 text-start font-body-md text-sm text-error hover:bg-error-container/40 ${FOCUS}`}
+                >
+                  <Icon name="delete" className="text-[18px]" />
+                  حذف «{MARK_LABELS[mark.kind]}» عن هذه الكلمة
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
 function Stepper({
   label,
   value,
+  min = 0,
   disabled,
   onChange,
 }: {
   label: string;
   value: number;
+  /** Errors pinned to words: the counter cannot go under them. */
+  min?: number;
   disabled: boolean;
   onChange: (value: number) => void;
 }) {
@@ -827,7 +1037,8 @@ function Stepper({
       <button
         type="button"
         className={button}
-        disabled={disabled || value <= 0}
+        disabled={disabled || value <= min}
+        title={min > 0 && value <= min ? "احذف الخطأ من الكلمة المعلَّمة في المصحف" : undefined}
         onClick={() => onChange(value - 1)}
         aria-label={`إنقاص ${label}`}
       >

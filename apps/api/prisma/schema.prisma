@@ -516,6 +516,10 @@ model QuestionResult {
   /// اعتماد تقييم السؤال: the judge locked this question in. A false row is a
   /// «حفظ كمسودّة» — its tallies persist but it does not count toward finalising.
   confirmed     Boolean @default(false)
+  /// Errors the judge pinned to a word of the passage:
+  /// `[{ verseId, wordIndex, word, kind }]`, kind = talathum | tanbih | fath.
+  /// Each one is also counted in the tallies above, which stay authoritative.
+  marks         Json    @default("[]")
 
   updatedAt DateTime @updatedAt
 
