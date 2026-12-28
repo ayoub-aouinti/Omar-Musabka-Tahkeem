@@ -45,3 +45,8 @@ export class SubmitScoresDto {
   @IsBoolean()
   finalize!: boolean;
 }
+
+/** The organiser marks a candidate absent, or reopens them. */
+export class SetAbsenceDto {
+  @IsBoolean() absent!: boolean;
+}

@@ -301,6 +301,24 @@ export function useUpdateCandidate(id: string) {
   });
 }
 
+/** Mark a candidate absent (drops their unfinished sessions) or reopen them. */
+export function useSetAbsence() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, absent }: { id: string; absent: boolean }) => {
+      const res = await api.put<{ id: string; absent: boolean }>(
+        `/judging/absence/${id}`,
+        { absent },
+      );
+      return res.data;
+    },
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: ["candidates"] });
+      void qc.invalidateQueries({ queryKey: qk.candidate(id) });
+    },
+  });
+}
+
 export function useDeleteCandidate() {
   const qc = useQueryClient();
   return useMutation({

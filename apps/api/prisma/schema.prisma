@@ -390,6 +390,10 @@ model Candidate {
   /// True when the candidate wrote the range end-first (memorises backwards).
   scopeReversed     Boolean   @default(false)
 
+  /// Did not show up: closed to judging until the organiser reopens it.
+  absent   Boolean   @default(false)
+  absentAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

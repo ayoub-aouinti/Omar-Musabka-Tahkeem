@@ -50,6 +50,8 @@ export interface CandidateListItem {
   scopeReversed: boolean;
   category: Category;
   judgingSessions: CandidateSessionSummary[];
+  /** Did not show up: cannot be judged until the organiser reopens it. */
+  absent?: boolean;
 }
 
 // ── open-session payload ──

@@ -66,6 +66,20 @@ export function useOpenSession(
   });
 }
 
+/** Report a no-show. Only the organiser can undo it. */
+export function useMarkAbsent() {
+  const qc = useQueryClient();
+  return useMutation<unknown, unknown, string>({
+    mutationFn: async (candidateId) => {
+      await api.post(`/judging/sessions/${candidateId}/absent`);
+    },
+    onSuccess: (_data, candidateId) => {
+      void qc.invalidateQueries({ queryKey: judgeCandidatesKey });
+      qc.removeQueries({ queryKey: judgeSessionKey(candidateId) });
+    },
+  });
+}
+
 export function useSubmitSession(candidateId: string) {
   const qc = useQueryClient();
   return useMutation<SubmitResponse, unknown, SubmitBody>({

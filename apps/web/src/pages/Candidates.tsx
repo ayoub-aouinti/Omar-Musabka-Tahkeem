@@ -6,6 +6,7 @@ import {
   useCandidates,
   useCompetition,
   useJudges,
+  useSetAbsence,
   type CandidateFilters,
 } from "../hooks";
 import { useSelectedCompetition } from "../lib/competitionContext";
@@ -34,6 +35,11 @@ const PAGE_SIZE = 20;
 const PAGE_SIZE_OPTIONS = Array.from({ length: 100 }, (_, i) => i + 1);
 
 function judgingChip(candidate: CandidateListItem) {
+  if (candidate.absent) {
+    return (
+      <Chip className="bg-error-container text-on-error-container">غائب</Chip>
+    );
+  }
   const submitted = candidate.judgingSessions.filter(
     (s) => s.status === "SUBMITTED",
   ).length;
@@ -193,6 +199,28 @@ export function CandidatesPage() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const setAbsence = useSetAbsence();
+  const [absenceError, setAbsenceError] = useState<string | null>(null);
+
+  async function toggleAbsence(candidate: CandidateListItem) {
+    const absent = !candidate.absent;
+    const hasDraft = candidate.judgingSessions.some((s) => s.status !== "SUBMITTED");
+    if (
+      absent &&
+      hasDraft &&
+      !window.confirm(
+        `لـ«${candidate.fullName}» تقييم غير معتمد (مسودّة). تسجيل الغياب يحذفه. هل تتابع؟`,
+      )
+    ) {
+      return;
+    }
+    setAbsenceError(null);
+    try {
+      await setAbsence.mutateAsync({ id: candidate.id, absent });
+    } catch (err) {
+      setAbsenceError(apiErrorMessage(err));
+    }
+  }
   const { current: organization } = useOrg();
 
   const debouncedSearch = useDebounce(search);
@@ -403,6 +431,13 @@ export function CandidatesPage() {
           />
         ) : (
           <div className="overflow-x-auto">
+            {absenceError ? (
+              <div className="p-4 pb-0">
+                <Banner tone="error" onDismiss={() => setAbsenceError(null)}>
+                  {absenceError}
+                </Banner>
+              </div>
+            ) : null}
             <table className="w-full border-collapse">
               <thead>
                 <tr className="border-b border-outline-variant text-start font-label-md text-xs text-on-surface-variant">
@@ -420,6 +455,7 @@ export function CandidatesPage() {
                   <th className="px-4 py-3 text-start font-medium">الجنس</th>
                   <th className="px-4 py-3 text-start font-medium">نطاق الحفظ</th>
                   <th className="px-4 py-3 text-start font-medium">التحكيم</th>
+                  <th className="px-4 py-3 text-end font-medium">الحضور</th>
                 </tr>
               </thead>
               <tbody>
@@ -430,6 +466,7 @@ export function CandidatesPage() {
                     className={[
                       "cursor-pointer border-b border-outline-variant/60 transition-colors hover:bg-surface-container/50",
                       openId === candidate.id ? "row-active" : "",
+                      candidate.absent ? "opacity-70" : "",
                     ].join(" ")}
                   >
                     <td
@@ -474,6 +511,22 @@ export function CandidatesPage() {
                       </div>
                     </td>
                     <td className="px-4 py-3">{judgingChip(candidate)}</td>
+                    <td
+                      className="px-4 py-3 text-end"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Button
+                        variant={candidate.absent ? "outline" : "ghost"}
+                        icon={candidate.absent ? "person_check" : "person_off"}
+                        disabled={
+                          setAbsence.isPending &&
+                          setAbsence.variables?.id === candidate.id
+                        }
+                        onClick={() => void toggleAbsence(candidate)}
+                      >
+                        {candidate.absent ? "إلغاء الغياب" : "تسجيل غياب"}
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

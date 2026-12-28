@@ -18,6 +18,9 @@ import { PrismaService } from "../prisma/prisma.service";
 import { QuestionsService } from "../questions/questions.service";
 import type { SubmitScoresDto } from "./dto";
 
+const ABSENT_MESSAGE =
+  "هذا المشارك مسجَّل غائبًا. تغيير ذلك من صلاحيات إدارة المسابقة.";
+
 @Injectable()
 export class JudgingService {
   constructor(
@@ -126,6 +129,7 @@ export class JudgingService {
     if (!candidate) throw new NotFoundException("المتسابق غير موجود");
 
     await this.assertMayJudge(judgeId, candidate.id);
+    if (candidate.absent) throw new BadRequestException(ABSENT_MESSAGE);
 
     let questions = await this.questions.listForCandidate(candidateId);
     if (!questions.length) {
@@ -189,6 +193,7 @@ export class JudgingService {
     if (session.status === JudgingStatus.SUBMITTED) {
       throw new BadRequestException("تم اعتماد هذه النتيجة ولا يمكن تعديلها");
     }
+    if (session.candidate.absent) throw new BadRequestException(ABSENT_MESSAGE);
 
     const scoring = await this.competitions.getScoringConfig(
       session.competitionId,
@@ -412,6 +417,50 @@ export class JudgingService {
         return { ...criterion, criterionId: criterion.id, value: s.value };
       }),
     });
+  }
+
+  /**
+   * Mark a candidate absent, or reopen them. An absent candidate cannot be
+   * judged, so marking drops any unfinished (draft) session; a result that was
+   * already submitted is never thrown away implicitly — it blocks the marking.
+   */
+  async setAbsence(candidateId: string, absent: boolean) {
+    const candidate = await this.prisma.candidate.findUnique({
+      where: { id: candidateId },
+      select: { id: true, absent: true },
+    });
+    if (!candidate) throw new NotFoundException("المتسابق غير موجود");
+
+    if (absent) {
+      const submitted = await this.prisma.judgingSession.count({
+        where: { candidateId, status: JudgingStatus.SUBMITTED },
+      });
+      if (submitted > 0) {
+        throw new BadRequestException(
+          "لهذا المشارك نتيجة معتمدة، فلا يمكن تسجيله غائبًا",
+        );
+      }
+    }
+
+    const [, updated] = await this.prisma.$transaction([
+      this.prisma.judgingSession.deleteMany({
+        where: absent
+          ? { candidateId, status: { not: JudgingStatus.SUBMITTED } }
+          : { id: "__none__" },
+      }),
+      this.prisma.candidate.update({
+        where: { id: candidateId },
+        data: { absent, absentAt: absent ? new Date() : null },
+        select: { id: true, fullName: true, absent: true, absentAt: true },
+      }),
+    ]);
+    return updated;
+  }
+
+  /** A judge reports a no-show among their own candidates. */
+  async markAbsentAsJudge(judgeId: string, candidateId: string) {
+    await this.assertMayJudge(judgeId, candidateId);
+    return this.setAbsence(candidateId, true);
   }
 
   /** Ranking for a category, averaged across the judges who submitted. */

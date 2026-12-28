@@ -6,6 +6,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Put,
   Query,
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -13,7 +14,7 @@ import { UserRole } from "@prisma/client";
 import { AccessService } from "../access/access.service";
 import type { AuthUser } from "../common/auth.types";
 import { CurrentUser, Roles } from "../common/decorators";
-import { SubmitScoresDto } from "./dto";
+import { SetAbsenceDto, SubmitScoresDto } from "./dto";
 import { JudgingService } from "./judging.service";
 
 @ApiTags("judging")
@@ -67,6 +68,29 @@ export class JudgingController {
     const judgeId = requireJudge(user);
     await this.access.assertCandidate(user, candidateId);
     return this.judging.openSession(judgeId, candidateId);
+  }
+
+  @Post("sessions/:candidateId/absent")
+  @ApiOperation({ summary: "المحكّم يسجّل غياب متسابق من متسابقيه" })
+  async markAbsent(
+    @CurrentUser() user: AuthUser,
+    @Param("candidateId") candidateId: string,
+  ) {
+    const judgeId = requireJudge(user);
+    await this.access.assertCandidate(user, candidateId);
+    return this.judging.markAbsentAsJudge(judgeId, candidateId);
+  }
+
+  @Roles(UserRole.ADMIN)
+  @Put("absence/:candidateId")
+  @ApiOperation({ summary: "الإدارة تسجّل غياب مشارك أو تلغيه" })
+  async setAbsence(
+    @CurrentUser() user: AuthUser,
+    @Param("candidateId") candidateId: string,
+    @Body() dto: SetAbsenceDto,
+  ) {
+    await this.access.assertCandidate(user, candidateId);
+    return this.judging.setAbsence(candidateId, dto.absent);
   }
 
   @Post("submit")

@@ -221,6 +221,8 @@ export interface CandidateListItem {
   scopeReversed: boolean;
   category: { id: string; labelAr: string; hizbCount: number };
   judgingSessions: JudgingSessionRef[];
+  /** Did not show up: closed to judging until the organiser reopens it. */
+  absent?: boolean;
   /** Present when the candidate has explicit (overriding) judges assigned. */
   explicitJudgeCount?: number;
 }
